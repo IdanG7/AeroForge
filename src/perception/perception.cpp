@@ -1,5 +1,8 @@
 #include "tiercel/perception.hpp"
 
+#include "gesture_arm.hpp"
+#include "gesture_taught.hpp"
+
 #include <stdexcept>
 
 namespace tc
@@ -7,10 +10,30 @@ namespace tc
 namespace
 {
 
+// A number parameter, or nothing when it is missing or not a number (the module that owns it
+// reports a wrong type when it is built)
+std::optional<double> number_param(const ConfigMap& params, const std::string& key)
+{
+  const auto it = params.find(key);
+  if (it == params.end())
+  {
+    return std::nullopt;
+  }
+  if (const double* value = std::get_if<double>(&it->second))
+  {
+    return *value;
+  }
+  if (const int* value = std::get_if<int>(&it->second))
+  {
+    return static_cast<double>(*value);
+  }
+  return std::nullopt;
+}
+
 const char* kKnownTypes =
     "pose_rtmpose, owner_aruco, people_count, gesture_arm, gesture_taught, keypoint_replay";
 
-std::unique_ptr<IPerceptionModule> make_module(const ModuleConfig& mod)
+std::unique_ptr<IPerceptionModule> make_module(const ModuleConfig& mod, const PerceptionSetup& setup)
 {
   const std::string& type = mod.type;
   if (type == "pose_rtmpose")
@@ -31,7 +54,7 @@ std::unique_ptr<IPerceptionModule> make_module(const ModuleConfig& mod)
   }
   if (type == "gesture_taught")
   {
-    return make_gesture_taught_module(mod);
+    return make_gesture_taught_module(mod, setup);
   }
   if (type == "keypoint_replay")
   {
@@ -41,6 +64,25 @@ std::unique_ptr<IPerceptionModule> make_module(const ModuleConfig& mod)
 }
 
 } // namespace
+
+PerceptionSetup perception_setup(const PipelineConfig& config)
+{
+  PerceptionSetup setup;
+  setup.input_mirrored = config.input.mirror.value_or(config.input.type == "webcam");
+  for (const auto& mod : config.perception)
+  {
+    if (mod.type == "pose_rtmpose")
+    {
+      setup.pose_model = get_param<std::string>(mod.params, "model", "mediapipe_pose");
+    }
+    else if (mod.type == "keypoint_replay")
+    {
+      setup.pose_model = "keypoint_replay";
+      setup.keypoints_replayed = true;
+    }
+  }
+  return setup;
+}
 
 const std::vector<PerceptionType>& perception_types()
 {
@@ -108,11 +150,20 @@ void require_perception_order(const PipelineConfig& config)
   bool owner_source = false;
   bool gesture_arm_listed = false;
   bool gesture_taught_listed = false;
+  ConfigMap arm_params; // the parameters of the gesture_arm module listed
 
   for (const auto& mod : config.perception)
   {
     const auto fail = [&mod](const std::string& why)
     { throw std::runtime_error("perception module '" + mod.name + "' (type " + mod.type + "): " + why); };
+
+    // A module that writes the keypoints or the intents is listed once: the last one would win
+    if ((mod.type == "keypoint_replay" && keypoints_from_replay) ||
+        (mod.type == "pose_rtmpose" && keypoints_from_model) ||
+        (mod.type == "gesture_arm" && gesture_arm_listed))
+    {
+      fail("can be listed only once: a second one would overwrite the first");
+    }
 
     if (mod.type == "keypoint_replay")
     {
@@ -155,6 +206,7 @@ void require_perception_order(const PipelineConfig& config)
         fail("needs an owner: list owner_aruco before it, or set require_owner: false");
       }
       gesture_arm_listed = true;
+      arm_params = mod.params;
     }
     else if (mod.type == "gesture_taught")
     {
@@ -175,8 +227,16 @@ void require_perception_order(const PipelineConfig& config)
       {
         fail("can be listed only once");
       }
-      // B9.4 adds: hold_s must be at least gesture_arm's recall hold (needs both modules'
-      // parameters, so it is checked there)
+      // A taught pose is held at least as long as a recall: it must not be quicker than the
+      // gesture that stops everything. Needs both modules' parameters, so it is checked here.
+      const double taught_hold_s = number_param(mod.params, "hold_s").value_or(taught::ModuleParams{}.hold_s);
+      const double recall_hold_s =
+          number_param(arm_params, "recall_hold_s").value_or(gesture::GestureParams{}.recall_hold_s);
+      if (taught_hold_s < recall_hold_s)
+      {
+        fail("parameter 'hold_s' (" + std::to_string(taught_hold_s) +
+             ") must be at least the recall_hold_s of gesture_arm (" + std::to_string(recall_hold_s) + ")");
+      }
       gesture_taught_listed = true;
     }
   }
@@ -186,11 +246,12 @@ Perception::Perception(const PipelineConfig& config, bool pipeline_has_controlle
 {
   require_intents_isolated(config, pipeline_has_controller);
   require_perception_order(config);
+  const PerceptionSetup setup = perception_setup(config);
   for (const auto& mod : config.perception)
   {
     try
     {
-      modules_.push_back(make_module(mod));
+      modules_.push_back(make_module(mod, setup));
     }
     catch (const std::exception& e)
     {

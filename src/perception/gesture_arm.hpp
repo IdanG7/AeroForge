@@ -36,7 +36,9 @@
 #include "tiercel/perception.hpp"
 
 #include <map>
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace tc::gesture
 {
@@ -170,6 +172,57 @@ struct GestureParams
 
 // Throws std::runtime_error naming the parameter when a value is not usable.
 void validate(const GestureParams& params);
+
+// Confirm and point (and any gesture that follows their rules) are not issued when the frames
+// arrive more slowly than this, nor before the rate is known.
+inline constexpr double kMinHoldPoseFps = 3.0;
+
+// The frame-rate-aware limits of the gap rule and the owner rule below, kept in one place so that
+// every module that holds a pose like confirm and point (gesture_taught) applies exactly the
+// same ones. Feed it the interval between frames; it measures the median itself.
+//
+//   FrameTiming timing(params.max_gap_s, params.max_missing_frames, params.hold_s,
+//                      params.owner_fresh_grace_s);
+//   timing.note_interval(t - previous_t);   // on every frame after the first
+//   timing.gap_hold_s(), timing.owner_grace_s(), timing.allows_hold_poses()
+//
+// `hold_s` is the hold the gap and the grace must stay below (see the gap rule and the owner
+// rule). The values are what GestureStateMachine uses, which is the only description of them.
+class FrameTiming
+{
+public:
+  FrameTiming(double max_gap_s, int max_missing_frames, double hold_s, double owner_fresh_grace_s);
+  FrameTiming(); // gesture_arm's defaults
+
+  // An interval that is not finite or not positive is ignored.
+  void note_interval(double interval_s);
+  // Forgets the frame rate: after a machine reset, the gap is max_gap_s again.
+  void clear();
+
+  bool rate_known() const { return rate_known_; }
+  double median_s() const { return median_s_; } // 0 when the rate is not known
+  // Unjudgeable time that does not break a recall hold, and one of a confirm or point hold
+  double gap_recall_s() const { return gap_recall_s_; }
+  double gap_hold_s() const { return gap_hold_s_; }
+  // Time after the owner's tag was last seen that a hold may still go on
+  double owner_grace_s() const { return owner_grace_s_; }
+  // The rate is known and at least kMinHoldPoseFps
+  bool allows_hold_poses() const;
+
+private:
+  void refresh();
+
+  double max_gap_s_;
+  int max_missing_frames_;
+  double hold_s_;
+  double owner_fresh_grace_s_;
+  std::vector<double> intervals_; // the last frame intervals
+  bool rate_known_{false};        // at least three intervals
+  double median_s_{0.0};
+  double gap_recall_s_;
+  double gap_hold_s_;
+  double owner_grace_s_;
+};
 
 // One state machine for all tracked people. Reads out.keypoints, out.owner_id and
 // out.owner_validity, and appends the Intents issued on this frame to out.intents.

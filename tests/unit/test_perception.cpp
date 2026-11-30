@@ -151,6 +151,18 @@ TEST_CASE("A module order that cannot work is refused", "[perception][config]")
                         ContainsSubstring("gesture_taught") && ContainsSubstring("only once"));
   }
 
+  SECTION("a module that writes the keypoints or the intents may be listed once: the last would win")
+  {
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(owner + pose + gestures + gestures)),
+                        ContainsSubstring("gesture_arm") && ContainsSubstring("only once"));
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(owner + pose + pose + gestures)),
+                        ContainsSubstring("pose_rtmpose") && ContainsSubstring("only once"));
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(replay + replay + gestures)),
+                        ContainsSubstring("keypoint_replay") && ContainsSubstring("only once"));
+    // one of each is still fine
+    REQUIRE_NOTHROW(tc::require_perception_order(order(owner + pose + gestures)));
+  }
+
   SECTION("the owner lock goes before the pose model")
   {
     REQUIRE_THROWS_WITH(tc::require_perception_order(order(pose + owner + gestures)),

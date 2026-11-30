@@ -1,0 +1,37 @@
+{
+  "format": "tiercel-taught-gestures",
+  "version": 2,
+  "features": "arm_angles_v1",
+  "feature_names": ["upper_left_deg", "fore_left_deg", "upper_right_deg", "fore_right_deg", "reach_left_sw", "reach_right_sw"],
+  "gestures": [
+    {
+      "name": "wing_up_left",
+      "extra_field_of_version_two": 1,
+      "created_utc": "2026-12-02T14:03:11Z",
+      "setup": {"pose_model": "mediapipe_pose", "input_mirrored": true, "frame_interval_s": 0.205},
+      "demonstrations": [
+        {"frames": 9, "median": [174.0, 175.0, 7.0, 8.5, 1.495, 1.4898], "jitter": [3.0, 3.5, 4.0, 3.2, 0.055, 0.04]},
+        {"frames": 10, "median": [175.0, 176.0, 6.5, 7.5, 1.49, 1.4998], "jitter": [3.5, 4.0, 3.2, 3.8, 0.04, 0.05]},
+        {"frames": 8, "median": [176.0, 175.5, 5.5, 7.0, 1.5, 1.5098], "jitter": [4.0, 3.2, 3.8, 3.0, 0.05, 0.06]},
+        {"frames": 9, "median": [175.5, 174.5, 5.0, 8.0, 1.51, 1.5048], "jitter": [3.2, 3.8, 3.0, 3.5, 0.06, 0.045]},
+        {"frames": 11, "median": [174.5, 174.0, 6.0, 9.0, 1.505, 1.4948], "jitter": [3.8, 3.0, 3.5, 4.0, 0.045, 0.055]}
+      ],
+      "centre": [175.0, 175.0, 6.0, 8.0, 1.5, 1.4998],
+      "tolerance": [12.0, 12.0, 12.0, 12.0, 0.2, 0.2]
+    },
+    {
+      "name": "out_and_up",
+      "created_utc": "2026-12-02T14:07:40Z",
+      "setup": {"pose_model": "mediapipe_pose", "input_mirrored": true, "frame_interval_s": 0.205},
+      "demonstrations": [
+        {"frames": 10, "median": [174.0, 175.0, 91.0, 90.5, 1.495, 1.49], "jitter": [3.0, 3.5, 4.0, 3.2, 0.055, 0.04]},
+        {"frames": 9, "median": [175.0, 176.0, 90.5, 89.5, 1.49, 1.5], "jitter": [3.5, 4.0, 3.2, 3.8, 0.04, 0.05]},
+        {"frames": 9, "median": [176.0, 175.5, 89.5, 89.0, 1.5, 1.51], "jitter": [4.0, 3.2, 3.8, 3.0, 0.05, 0.06]},
+        {"frames": 11, "median": [175.5, 174.5, 89.0, 90.0, 1.51, 1.505], "jitter": [3.2, 3.8, 3.0, 3.5, 0.06, 0.045]},
+        {"frames": 8, "median": [174.5, 174.0, 90.0, 91.0, 1.505, 1.495], "jitter": [3.8, 3.0, 3.5, 4.0, 0.045, 0.055]}
+      ],
+      "centre": [175.0, 175.0, 90.0, 90.0, 1.5, 1.5],
+      "tolerance": [12.0, 12.0, 12.0, 12.0, 0.2, 0.2]
+    }
+  ]
+}

@@ -2,7 +2,8 @@
 
 Status (2026-11-30): **approved by the owner on 2026-11-30, with all eleven recommendations of
 section 8 accepted and B9.0 (gesture holds at low frame rates) to be done first. B9.0 and B9.S
-(scaffolding) are built on branch `feat/stage-b-followups`; B9.1 onward is not started.**
+(scaffolding) are built on branch `feat/stage-b-followups`; B9.1 is built (see below); B9.2
+onward is not started.**
 
 B9.0 as built differs from section 2.5 in one place: the owner grace follows the frame rate
 only when three frame intervals exceed `max_gap_s` (about 20 frames per second and below),
@@ -25,7 +26,128 @@ therefore the ones now in `src/perception/gesture_arm.hpp`, not the ones written
 From the scaffolding review, for later milestones: the module factory needs the setup
 description of section 4.1 as an extra argument (B9.4); saving needs an explicit replace flag
 and loading needs the expected setup (B9.3); file paths should be UTF-8 with
-`std::filesystem` inside, for Windows user folders with non-ASCII names (B9.3). Parent plans: `plans/stage-b-perception.md` (milestone B9) and
+`std::filesystem` inside, for Windows user folders with non-ASCII names (B9.3).
+
+**B9.1 (features, distance, canonical figure, separation) is built on branch
+`feat/stage-b9-taught`, not yet committed.** What it measured on synthetic figures, and where
+that differs from this design:
+- Angle jitter per frame: 5.09° upper arm, 5.83° forearm. Matches the 5 to 6° estimate of
+  section 2.4.
+- Reach jitter per frame: 0.10 to 0.16 sw, not the 0.07 sw estimated in section 2.4 (the
+  shoulder width that reach is divided by is itself noisy). With the reach cap at 0.45 sw the
+  "moved during the hold" limit is 0.15 sw, so clean synthetic demonstrations would often be
+  refused, and 3·w (0.30 to 0.48 sw) would not sit at the floor. **The reach floor and cap must
+  be raised before B9.2.** Done on the owner's decision of 2026-11-30: floor 0.20 sw, cap 0.60 sw.
+- The test pose `low_v` (50/50) of section 6 is refused, correctly: at the 12° floor its box
+  inflated by 1.5 reaches `point_left`. `shallow_v` (40/40) takes its place in
+  `accepted_test_poses()`; `test_poses()` still holds the design's list.
+- `y_pose` and `cactus` overlap recall, as the design expects.
+- The canonical figure is built from the four angles only; the reach features do not move it.
+
+**B9.2 (the teaching session) is built on the same branch, not yet committed.** Measured on
+noisy synthetic demonstrations, 5 demonstrations per session, 100 sessions per pose:
+
+| Pose | Accepted at 30 fps | Accepted at 5 fps |
+|---|---|---|
+| `wing_up_left` | 100 | 94 |
+| `fore_cross` | 100 | 95 |
+| `out_and_up` | 9 | 51 |
+| `shallow_v` | 0 | 17 |
+
+- With the synthetic noise the tolerances come out at 15 to 17° and 0.26 to 0.38 sw, not at
+  the floors (3·w with w near 5 to 6°). Inflated by 1.5 for the separation checks that is
+  about 25°, which reaches recall from `out_and_up` and `point_left` from `shallow_v`. So on
+  synthetic figures only poses far from every fixed gesture can be taught. **Open.** Whether
+  this matters depends on the jitter of the real pose model on a person holding still, which
+  is not measured; the synthetic 0.05 sw per point may be pessimistic. To settle before B9.6:
+  measure real jitter, then choose between a smaller factor than 3·w, matching on a value
+  smoothed over a few frames, or a smaller inflation.
+- At 5 fps about one demonstration in five is dropped, mostly as "moved during the hold":
+  the jitter estimate from about 7 frames is itself noisy. At 30 fps it is 0 to 4%. Open.
+- At 5 fps the agreement warning (a demonstration below 80%) shows in about 80% of
+  `wing_up_left` sessions. Open.
+- As built: a demonstration is discarded when the owner is absent, not freshly seen or on
+  another track on any frame; a session keeps at most 20 demonstrations and 60 attempts; a
+  bad, reserved or duplicate name and a full file (8 gestures) are refused when the session
+  is created; the separation checks run only when no tolerance exceeded its cap.
+
+**B9.3 (file load and save), B9.4 (the `gesture_taught` module) and B9.5 (scoring and
+annotation) are built on the same branch, not yet committed.**
+
+B9.3 as built: `load_taught_file(path, expected_setup)` and `save_taught_file(path, file,
+replace)`. A file taught under another pose model or mirroring is refused (section 3.7 only
+warned); the frame interval is not compared; `nullopt` stands for `setup_check: false`. The
+hands-on-hips warning is not run on load. Saving validates with the same rules as loading and
+creates its temporary file exclusively. The largest legal file is about 40 kB of a 64 kB limit.
+
+B9.5 as built: a taught window in a truth file is
+`{"start":200,"end":240,"gesture":"taught","name":"wing_up_left"}`; an intent matches only
+when kind and name both match; results per name are in `by_taught_name`. The overall
+`events`, `gesture_recall` and `false_triggers` now include taught windows and intents. The
+annotation tool takes `--taught-name <name>` (up to 5) instead of `--taught-file`, so a name is
+not checked against a taught file. Its keys and saving were not exercised by hand.
+
+B9.4 as built, where it differs from sections 2.5 and 4: `max_missing_frames` defaults to 4;
+a `min_keypoint_confidence` of 0 is refused; a frame the fixed classifier reads with the strict
+or any loosened threshold breaks a taught hold; `hold_s` must be at least gesture_arm's
+`recall_hold_s`; the timing rules are shared with the fixed gestures through
+`gesture::FrameTiming`. With replayed keypoints the pose model is named `keypoint_replay`, so
+a file taught on a live camera needs `setup_check: false` to run on a recorded clip. Measured
+on synthetic figures, 200 performances per pose, 2 s hold, before the review fixes:
+
+| | 30 fps | 5 fps |
+|---|---|---|
+| Recognised, `wing_up_left` / `fore_cross` | 192 / 193 | 167 / 169 |
+| After a real confirm | 176 / 176 | 122 / 123 |
+| Bystander doing the pose | 0 | 0 |
+| Owner idle or walking, 26 min | 0 | 0 |
+| Fixed gestures read as taught, of 200 each | 0 | 0 |
+
+5 fps is below the 90% target; reach causes most out-of-pose frames. Not measured: rejection
+of look-alike poses at 2 and 3 times the tolerance.
+
+From the security audit of B9.2, B9.3 and B9.5 (no critical or high finding; the lower ones
+are fixed):
+- Section 5 says recomputation "catches edits". It does not: a crafted file whose stored
+  demonstrations are consistent with its centre and tolerance loads. What a crafted file can
+  do is define any box the floors, caps and separation checks allow, without the checks that
+  need frames (agreement between demonstrations, frame counts). It is no worse than a sloppy
+  real session. The boundary is trust in the local machine. **Open, the owner's decision
+  before intents can command anything:** sign the file with a key from the OS key store, or
+  accept this.
+- Two gestures with the same angles that differ only in reach are accepted as separate.
+  Reach is noisy (0.10 to 0.16 sw per frame). **Open:** require a difference in angle.
+- A demonstration now has to fill its capture window (`end_demonstration(t_end)`).
+- A symlink at the target path is replaced when `replace` is true. Open, low.
+
+From the safety review of B9.4, fixed with tests: a tag dropout let a held
+pose fire twice; an arm pointed at the camera was bridged instead of breaking the hold;
+`max_gap_s` could be set above the 1.5 s cap; one confirm could allow a point and a taught
+gesture. Left open:
+- A recording folder read with `mirror: true` in the config passes the mirroring check
+  although recordings are read unmirrored (not confirmed by running).
+- The setup records the pose model's name only; another model file under the same name
+  passes.
+- A relative taught-file path resolves against the working directory, not the config file.
+- In the fixed gestures (already in master): any repeated timestamp clears recall holds, so a
+  camera that repeats timestamps often could stop recalls.
+
+From the independent review of B9.1. Fixed: a confidence limit outside (0, 1] now makes a frame
+unjudgeable; the "too close to another taught gesture" message names the feature that sets the
+separation; the fixed-gesture check also samples the 24 face centres of the box (49 fixed
+points, then 2000 random). Left open, to settle with B9.4's measurements and real clips:
+- The fixed-gesture check samples the box; it does not prove the box is clear.
+- The arms-at-rest range covers arms hanging straight, with a margin taken from the synthetic
+  figure. Idle poses with the forearms across the body ("hands clasped in front") are not
+  covered, and `fore_cross` is close to one. Real idle poses need real clips (B8).
+- The canonical figure has one head height. A person whose head sits lower recalls at a
+  smaller wrist rise than the figure does; a second figure with a lower head would cover it.
+- No absolute pixel floor on segment length: at the smallest accepted figure (6 px shoulder
+  width) a segment can be 1.5 px long and its angle is pixel noise.
+- The "same on every platform" test rebuilds the recipe with the same code; a pinned literal
+  would be a stronger check.
+
+Parent plans: `plans/stage-b-perception.md` (milestone B9) and
 `plans/tracker-and-product-roadmap.md`, section 7. Facts are marked **[verified]** when read in
 the code or the plans on 2026-11-30, and **[unverified]** otherwise. Every number in section 6
 is a **target** unless it says it was measured. None was measured.
@@ -175,7 +297,7 @@ Starting constants (to be revisited after B9.4's measurements):
 | | floor | cap |
 |---|---|---|
 | angles | 12° | 30° |
-| reach | 0.15 sw | 0.45 sw |
+| reach | 0.20 sw | 0.60 sw |
 
 Why these numbers: the synthetic noise model (0.05 sw jitter per point) predicts per-frame
 angle noise of about 5° on the upper arm and 6° on the forearm, and reach noise of about

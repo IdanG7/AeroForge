@@ -38,8 +38,14 @@ target_include_directories(test_keypoint_replay PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 # Taught gestures (B9). Each file belongs to one milestone; see plans/stage-b9-taught-gestures.md.
 tc_add_unit_test(test_taught_features)
+target_include_directories(test_taught_features PRIVATE ${CMAKE_SOURCE_DIR}/src)
 tc_add_unit_test(test_taught_teach)
 tc_add_unit_test(test_taught_store)
+# Reads the fixtures in tests/data/taught and edits them with nlohmann to make malformed files
+target_link_libraries(test_taught_store PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(test_taught_store PRIVATE TC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# The temporary file of a save is created by an internal function (src/perception/taught_internal.hpp)
+target_include_directories(test_taught_store PRIVATE ${CMAKE_SOURCE_DIR}/src)
 tc_add_unit_test(test_gesture_taught)
 target_include_directories(test_gesture_taught PRIVATE ${CMAKE_SOURCE_DIR}/src)
 

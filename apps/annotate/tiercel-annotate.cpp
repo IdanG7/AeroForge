@@ -21,12 +21,17 @@
 //       between its previous box and this one, S = save, Esc = save and quit.
 //
 //   tiercel-annotate --gestures <recording-dir | video-file> [--out <gestures.jsonl>]
+//                    [--taught-name <name> ...]
 //
 // Windows of frames in which a gesture is made (format of tc::load_gesture_truth). Default
 // output: <recording-dir>/gestures.jsonl, or <video-file>.gestures.jsonl.
 // Keys: navigation as above. 1-4 = gesture label (recall, confirm, point_left, point_right),
+//       5-9 = the taught gestures named with --taught-name, in the order given (up to five); a
+//       window of one is saved as {"gesture": "taught", "name": <name>},
 //       [ = window starts at this frame, ] = window ends at this frame (and is added),
 //       Backspace = delete the window(s) under this frame, S = save, Esc = save and quit.
+// A taught name follows the rule of the taught-gesture file (a-z, 0-9 and _, starting with a
+// letter, 2 to 32 characters, not a reserved word) and is refused at the command line otherwise.
 
 #include "tiercel/core.hpp"
 #include "tiercel/evaluation.hpp"
@@ -50,6 +55,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -74,23 +80,29 @@ enum class Mode
   Gestures, // windows of frames with a gesture label
 };
 
+constexpr size_t kMaxTaughtKeys = 5; // keys 5 to 9
+
 struct Options
 {
   std::string input;
   std::string out;
   Mode mode{Mode::Box};
+  std::vector<std::string> taught_names; // --taught-name, in key order
 };
 
 void print_usage()
 {
   std::fprintf(stderr,
                "Usage: tiercel-annotate [--people | --gestures] <recording-dir | video-file> "
-               "[--out <file.jsonl>]\n"
+               "[--out <file.jsonl>] [--taught-name <name> ...]\n"
                "  Default output: <recording-dir>/groundtruth.jsonl, or <video-file>.groundtruth.jsonl\n"
                "  --people:   several people with ids and the owner; <recording-dir>/people.jsonl, or "
                "<video-file>.people.jsonl\n"
                "  --gestures: windows of frames with a gesture; <recording-dir>/gestures.jsonl, or "
-               "<video-file>.gestures.jsonl\n");
+               "<video-file>.gestures.jsonl\n"
+               "  --taught-name <name>: with --gestures, a taught gesture to mark (repeat the option for up "
+               "to %zu, keys 5 to 9)\n",
+               kMaxTaughtKeys);
 }
 
 bool parse_args(int argc, char** argv, Options& opt)
@@ -106,6 +118,32 @@ bool parse_args(int argc, char** argv, Options& opt)
         return false;
       }
       opt.out = argv[++i];
+    }
+    else if (arg == "--taught-name")
+    {
+      if (i + 1 >= argc)
+      {
+        std::fprintf(stderr, "error: --taught-name needs a name\n");
+        return false;
+      }
+      const std::string name = argv[++i];
+      const std::string problem = tc::taught_name_problem(name);
+      if (!problem.empty())
+      {
+        std::fprintf(stderr, "error: --taught-name: %s\n", problem.c_str());
+        return false;
+      }
+      if (std::find(opt.taught_names.begin(), opt.taught_names.end(), name) != opt.taught_names.end())
+      {
+        std::fprintf(stderr, "error: --taught-name '%s' given twice\n", name.c_str());
+        return false;
+      }
+      if (opt.taught_names.size() >= kMaxTaughtKeys)
+      {
+        std::fprintf(stderr, "error: at most %zu --taught-name (keys 5 to 9)\n", kMaxTaughtKeys);
+        return false;
+      }
+      opt.taught_names.push_back(name);
     }
     else if (arg == "--people" || arg == "--gestures")
     {
@@ -135,6 +173,11 @@ bool parse_args(int argc, char** argv, Options& opt)
       std::fprintf(stderr, "error: more than one input given ('%s')\n", arg.c_str());
       return false;
     }
+  }
+  if (!opt.taught_names.empty() && opt.mode != Mode::Gestures)
+  {
+    std::fprintf(stderr, "error: --taught-name is only for --gestures\n");
+    return false;
   }
   return !opt.input.empty();
 }
@@ -1103,14 +1146,52 @@ cv::Scalar color_for_gesture(tc::IntentKind kind)
     case tc::IntentKind::PointRight:
       return cv::Scalar(255, 0, 200);
     case tc::IntentKind::Taught:
-      return cv::Scalar(255, 255, 255); // B9.5 labels taught windows
+      return cv::Scalar(255, 255, 255); // see color_for_label: a taught gesture has a colour per name
   }
   return cv::Scalar(255, 255, 255);
 }
 
+// What a window is marked with: a fixed gesture, or a taught one with its name
+struct Label
+{
+  tc::IntentKind kind{tc::IntentKind::Recall};
+  std::string name; // taught only
+};
+
+std::string label_text(const Label& label)
+{
+  tc::GestureWindow w;
+  w.kind = label.kind;
+  w.name = label.name;
+  return tc::gesture_label(w);
+}
+
+// One colour per taught name, in the order of --taught-name (white for a name that is in the
+// file but was not given on the command line)
+cv::Scalar color_for_label(const Label& label, const std::vector<std::string>& taught_names)
+{
+  static const std::array<cv::Scalar, kMaxTaughtKeys> kTaughtColors = {
+      cv::Scalar(255, 255, 0), cv::Scalar(0, 165, 255), cv::Scalar(180, 105, 255), cv::Scalar(128, 255, 128),
+      cv::Scalar(0, 255, 255)};
+  if (label.kind != tc::IntentKind::Taught)
+  {
+    return color_for_gesture(label.kind);
+  }
+  const auto at = std::find(taught_names.begin(), taught_names.end(), label.name);
+  return at == taught_names.end()
+             ? color_for_gesture(label.kind)
+             : kTaughtColors[static_cast<size_t>(at - taught_names.begin()) % kMaxTaughtKeys];
+}
+
+Label label_of(const tc::GestureWindow& window)
+{
+  return Label{window.kind, window.name};
+}
+
 // A strip along the bottom of the picture: every window, the cursor and a pending start
 void draw_gesture_overlay(cv::Mat& img, const std::vector<tc::GestureWindow>& windows, int total, int index,
-                          std::optional<uint64_t> pending_start, tc::IntentKind label)
+                          std::optional<uint64_t> pending_start, const Label& label,
+                          const std::vector<std::string>& taught_names)
 {
   const int strip = 16;
   const int y0 = img.rows - strip;
@@ -1121,7 +1202,7 @@ void draw_gesture_overlay(cv::Mat& img, const std::vector<tc::GestureWindow>& wi
   for (const tc::GestureWindow& w : windows)
   {
     cv::rectangle(img, cv::Rect(x_of(w.start), y0, std::max(2, x_of(w.end + 1) - x_of(w.start)), strip),
-                  color_for_gesture(w.kind), cv::FILLED);
+                  color_for_label(label_of(w), taught_names), cv::FILLED);
   }
   if (pending_start)
   {
@@ -1131,15 +1212,15 @@ void draw_gesture_overlay(cv::Mat& img, const std::vector<tc::GestureWindow>& wi
   cv::line(img, cv::Point(x_of(static_cast<uint64_t>(index)), y0 - 6),
            cv::Point(x_of(static_cast<uint64_t>(index)), img.rows), cv::Scalar(255, 255, 255), 2);
 
-  cv::putText(img, std::string("label: ") + tc::gesture_name(label), cv::Point(10, 24),
-              cv::FONT_HERSHEY_SIMPLEX, 0.6, color_for_gesture(label), 2, cv::LINE_AA);
+  cv::putText(img, "label: " + label_text(label), cv::Point(10, 24), cv::FONT_HERSHEY_SIMPLEX, 0.6,
+              color_for_label(label, taught_names), 2, cv::LINE_AA);
   int line = 0;
   for (const tc::GestureWindow& w : windows)
   {
     if (w.start <= static_cast<uint64_t>(index) && static_cast<uint64_t>(index) <= w.end)
     {
-      cv::putText(img, std::string("IN WINDOW: ") + tc::gesture_name(w.kind), cv::Point(10, 56 + 30 * line),
-                  cv::FONT_HERSHEY_SIMPLEX, 0.9, color_for_gesture(w.kind), 2, cv::LINE_AA);
+      cv::putText(img, "IN WINDOW: " + tc::gesture_label(w), cv::Point(10, 56 + 30 * line),
+                  cv::FONT_HERSHEY_SIMPLEX, 0.9, color_for_label(label_of(w), taught_names), 2, cv::LINE_AA);
       ++line;
     }
   }
@@ -1184,10 +1265,19 @@ int run_gestures(const Options& opt)
   }
 
   KeyEvents keys(hud);
-  tc::IntentKind label = tc::IntentKind::Recall;
+  Label label{tc::IntentKind::Recall, ""};
   std::optional<uint64_t> pending_start;
   bool dirty = false;
   std::string status = "[ marks the start of a gesture, ] its end. 1-4 choose the label";
+  std::string taught_help; // "5 wing_up_left   6 out_and_up", for the key list
+  for (size_t k = 0; k < opt.taught_names.size(); ++k)
+  {
+    taught_help += (k == 0 ? "" : "   ") + std::to_string(5 + k) + " " + opt.taught_names[k];
+  }
+  if (!opt.taught_names.empty())
+  {
+    status += ", 5-" + std::to_string(4 + opt.taught_names.size()) + " a taught gesture";
+  }
 
   const auto save = [&]() -> bool
   {
@@ -1221,8 +1311,23 @@ int run_gestures(const Options& opt)
     {
       if (keys.pressed(GLFW_KEY_1 + static_cast<int>(k)))
       {
-        label = kGestureKeys[k];
-        status = std::string("Label: ") + tc::gesture_name(label);
+        label = Label{kGestureKeys[k], ""};
+        status = "Label: " + label_text(label);
+      }
+    }
+    for (size_t k = 0; k < kMaxTaughtKeys; ++k)
+    {
+      if (keys.pressed(GLFW_KEY_5 + static_cast<int>(k)))
+      {
+        if (k < opt.taught_names.size())
+        {
+          label = Label{tc::IntentKind::Taught, opt.taught_names[k]};
+          status = "Label: " + label_text(label) + " (taught)";
+        }
+        else
+        {
+          status = "Key " + std::to_string(5 + k) + " has no taught gesture: name it with --taught-name";
+        }
       }
     }
     if (keys.pressed(GLFW_KEY_LEFT_BRACKET))
@@ -1246,12 +1351,13 @@ int run_gestures(const Options& opt)
         tc::GestureWindow w;
         w.start = *pending_start;
         w.end = index;
-        w.kind = label;
+        w.kind = label.kind;
+        w.name = label.name;
         tc::add_gesture_window(windows, w);
         pending_start.reset();
         dirty = true;
-        status = std::string("Added ") + tc::gesture_name(label) + " " + std::to_string(w.start) + " to " +
-                 std::to_string(w.end);
+        status =
+            "Added " + tc::gesture_label(w) + " " + std::to_string(w.start) + " to " + std::to_string(w.end);
       }
     }
     if (keys.pressed(GLFW_KEY_BACKSPACE))
@@ -1279,19 +1385,24 @@ int run_gestures(const Options& opt)
     {
       tc::Frame shown;
       shown.img = clip.current.clone();
-      draw_gesture_overlay(shown.img, windows, clip.total, clip.index, pending_start, label);
+      draw_gesture_overlay(shown.img, windows, clip.total, clip.index, pending_start, label,
+                           opt.taught_names);
       hud.render_frame(shown);
     }
 
     ImGui::Text("Frame %d / %d   (index %d of 0..%d)", clip.index + 1, clip.total, clip.index,
                 clip.total - 1);
-    ImGui::Text("Label: %s%s", tc::gesture_name(label),
+    ImGui::Text("Label: %s%s", label_text(label).c_str(),
                 pending_start ? ("   window start: " + std::to_string(*pending_start)).c_str() : "");
     ImGui::Text("Windows: %zu%s", windows.size(), dirty ? "   [unsaved]" : "");
     ImGui::Text("File: %s", out_path.string().c_str());
     ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "%s", status.c_str());
     ImGui::Text("Left/Right or A/D: step (Shift: 10)");
     ImGui::Text("1 recall   2 confirm   3 point_left   4 point_right");
+    if (!taught_help.empty())
+    {
+      ImGui::Text("Taught: %s", taught_help.c_str());
+    }
     ImGui::Text(
         "[: window starts here   ]: window ends here (added)   Backspace: delete window under cursor");
     ImGui::Text("S: save   Esc: save and quit");
