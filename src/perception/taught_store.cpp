@@ -1122,6 +1122,64 @@ bool write_new_file(const fs::path& path, const std::string& bytes)
 
 #endif
 
+// Moving the finished file to a name nobody holds, as one step of the file system: of two
+// processes saving to the same free name at once, one succeeds and the other gets false.
+#ifdef _WIN32
+
+bool move_to_free_name(const fs::path& from, const fs::path& to)
+{
+  // Without MOVEFILE_REPLACE_EXISTING a move fails when the destination exists
+  if (::MoveFileExW(from.c_str(), to.c_str(), 0) != 0)
+  {
+    return true;
+  }
+  const DWORD error = ::GetLastError();
+  if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
+  {
+    return false;
+  }
+  throw std::runtime_error(std::error_code(static_cast<int>(error), std::system_category()).message());
+}
+
+#else
+
+bool move_to_free_name(const fs::path& from, const fs::path& to)
+{
+  // A hard link is refused when the new name exists, also when it is a symbolic link; rename
+  // would replace it
+  if (::link(from.c_str(), to.c_str()) == 0)
+  {
+    std::error_code ec;
+    fs::remove(from, ec); // the caller removes it too if this did not
+    return true;
+  }
+  const int error = errno;
+  if (error == EEXIST)
+  {
+    return false;
+  }
+  if (error == EPERM || error == EOPNOTSUPP || error == ENOTSUP || error == EMLINK)
+  {
+    // A file system without hard links: look, then rename. Two saves at the same instant can
+    // both get through here; nothing better is on offer.
+    std::error_code ec;
+    const fs::file_status status = fs::symlink_status(to, ec);
+    if (fs::exists(status))
+    {
+      return false;
+    }
+    fs::rename(from, to, ec);
+    if (ec)
+    {
+      throw std::runtime_error(ec.message());
+    }
+    return true;
+  }
+  throw std::runtime_error(std::error_code(error, std::generic_category()).message());
+}
+
+#endif
+
 } // namespace detail
 
 // ── Public functions ──────────────────────────────────────────────────────
@@ -1240,17 +1298,33 @@ void save_taught_file(const std::string& path, const TaughtFile& file, bool repl
     }
     TempFile temporary(std::move(written));
 
-    // Look again just before the rename: another process may have created it since the first look
-    if (!replace && name_is_taken(target, prefix))
+    if (!replace)
     {
-      throw std::runtime_error(prefix + "it already exists; saving would replace it, so ask for replace to "
-                                        "overwrite it");
+      // Another process may have created the target since the look above, so the move itself
+      // must refuse a name that is taken; a rename would replace it
+      bool moved = false;
+      try
+      {
+        moved = detail::move_to_free_name(temporary.path(), target);
+      }
+      catch (const std::runtime_error& e)
+      {
+        throw std::runtime_error(prefix + "the temporary file cannot be moved into place (" + e.what() + ")");
+      }
+      if (!moved)
+      {
+        throw std::runtime_error(prefix + "it already exists; saving would replace it, so ask for replace "
+                                          "to overwrite it");
+      }
     }
-    fs::rename(temporary.path(), target, ec);
-    if (ec)
+    else
     {
-      throw std::runtime_error(prefix + "the temporary file cannot be renamed into place (" + ec.message() +
-                               ")");
+      fs::rename(temporary.path(), target, ec);
+      if (ec)
+      {
+        throw std::runtime_error(prefix + "the temporary file cannot be renamed into place (" + ec.message() +
+                                 ")");
+      }
     }
     temporary.commit();
   }

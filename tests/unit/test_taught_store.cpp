@@ -984,6 +984,36 @@ TEST_CASE("A new file is created, and a name that is taken is never opened", "[t
   CHECK(entries(dir.root()) == (std::vector<std::string>{"folder", "fresh.bin"}));
 }
 
+TEST_CASE("A finished file is moved to a free name, and never over a name that is taken", "[taught][store]")
+{
+  ScratchDir dir;
+  const fs::path from = dir.root() / "new.tmp";
+  const fs::path to = dir.root() / "taught.json";
+  REQUIRE(tt::detail::write_new_file(from, "new"));
+
+  // Another process created the target after the save looked: it is left as it was
+  REQUIRE(tt::detail::write_new_file(to, "theirs"));
+  CHECK_FALSE(tt::detail::move_to_free_name(from, to));
+  CHECK(read_bytes(to_utf8(to)) == "theirs");
+  CHECK(read_bytes(to_utf8(from)) == "new");
+
+  // A folder at the target
+  fs::create_directories(dir.root() / "folder");
+  CHECK_FALSE(tt::detail::move_to_free_name(from, dir.root() / "folder"));
+  CHECK(fs::is_directory(dir.root() / "folder"));
+  CHECK(read_bytes(to_utf8(from)) == "new");
+
+  // A free name
+  const fs::path free_name = dir.root() / "free.json";
+  CHECK(tt::detail::move_to_free_name(from, free_name));
+  CHECK(read_bytes(to_utf8(free_name)) == "new");
+  CHECK_FALSE(fs::exists(from));
+
+  // A source that is not there is an error, not a false
+  CHECK_THROWS_AS(tt::detail::move_to_free_name(dir.root() / "missing.tmp", dir.root() / "other.json"),
+                  std::runtime_error);
+}
+
 TEST_CASE("A symbolic link at the temporary name is not followed", "[taught][store]")
 {
   ScratchDir dir;

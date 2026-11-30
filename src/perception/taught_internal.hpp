@@ -58,4 +58,10 @@ inline std::string quoted(const std::string& text, size_t limit = kMaxQuotedByte
 // after removing what it had created.
 bool write_new_file(const std::filesystem::path& path, const std::string& bytes);
 
+// Moves the file `from` to the name `to` only if nothing is at `to`, as one step of the file
+// system, so that of two processes moving to the same free name one gets false. False, with
+// both names left as they were, when `to` is taken (by a file, a folder or a symbolic link).
+// Throws std::runtime_error for any other failure.
+bool move_to_free_name(const std::filesystem::path& from, const std::filesystem::path& to);
+
 } // namespace tc::taught::detail
