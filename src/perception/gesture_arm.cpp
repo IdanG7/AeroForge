@@ -537,8 +537,7 @@ constexpr double kMaxOwnerGraceS = 0.99; // the scaled owner grace stays strictl
 // slower, and rise linearly in the frame interval in between (no jump at either end)
 constexpr double kUnscaledIntervalS = 1.0 / 30.0;
 constexpr double kFullyScaledIntervalS = 1.0 / 20.0;
-constexpr double kMaxGapS = 1.5;       // no gap is ever longer than this
-constexpr double kMinConfirmFps = 3.0; // below this rate confirm and point are not issued
+constexpr double kMaxGapS = 1.5; // no gap is ever longer than this
 constexpr double kRecallGapPercentile = 0.75;
 
 double slow_stream_weight(double median_interval_s)
@@ -562,6 +561,79 @@ double percentile_of(std::vector<double> values, double q)
 
 } // namespace
 
+FrameTiming::FrameTiming(double max_gap_s, int max_missing_frames, double hold_s, double owner_fresh_grace_s)
+    : max_gap_s_(max_gap_s), max_missing_frames_(max_missing_frames), hold_s_(hold_s),
+      owner_fresh_grace_s_(owner_fresh_grace_s), gap_recall_s_(max_gap_s), gap_hold_s_(max_gap_s),
+      owner_grace_s_(owner_fresh_grace_s)
+{
+  refresh();
+}
+
+FrameTiming::FrameTiming()
+    : FrameTiming(GestureParams{}.max_gap_s, GestureParams{}.max_missing_frames, GestureParams{}.hold_s,
+                  GestureParams{}.owner_fresh_grace_s)
+{
+}
+
+bool FrameTiming::allows_hold_poses() const
+{
+  return rate_known_ && median_s_ <= 1.0 / kMinHoldPoseFps + kEps;
+}
+
+void FrameTiming::refresh()
+{
+  gap_recall_s_ = gap_hold_s_ = max_gap_s_;
+  owner_grace_s_ = owner_fresh_grace_s_;
+  rate_known_ = intervals_.size() >= kMinIntervals;
+  median_s_ = 0.0;
+  if (!rate_known_)
+  {
+    return; // the frame rate is not known yet
+  }
+  // N lost frames in a row are N + 1 intervals from the last frame that showed the pose to the
+  // next, and N frames without the owner's tag put the last one N intervals after the tag;
+  // half an interval more in each case is room for frame times that are not even
+  median_s_ = median_of(intervals_);
+  const double missing = static_cast<double>(max_missing_frames_);
+  const auto gap_at = [&](double interval_s)
+  {
+    const double widened = max_gap_s_ + slow_stream_weight(interval_s) *
+                                            std::max(0.0, (missing + 1.5) * interval_s - max_gap_s_);
+    return std::max(max_gap_s_, std::min(widened, kMaxGapS));
+  };
+  gap_hold_s_ = gap_at(median_s_);
+  // a recall errs toward firing: the slow intervals count, and consecutive frames always continue a hold
+  const double upper_s = percentile_of(intervals_, kRecallGapPercentile);
+  gap_recall_s_ = std::max(gap_at(upper_s), 1.5 * upper_s);
+  const double weight = slow_stream_weight(median_s_);
+  owner_grace_s_ +=
+      weight * std::max(0.0, std::min((missing + 0.5) * median_s_, kMaxOwnerGraceS) - owner_fresh_grace_s_);
+  // for confirm and point both stay below the hold time less one frame: they cannot make a hold
+  const double limit_s = std::max(0.0, hold_s_ - median_s_ - 2.0 * kEps);
+  gap_hold_s_ = std::min(gap_hold_s_, limit_s);
+  owner_grace_s_ = std::min(owner_grace_s_, limit_s);
+}
+
+void FrameTiming::note_interval(double interval_s)
+{
+  if (!std::isfinite(interval_s) || !(interval_s > 0.0))
+  {
+    return;
+  }
+  intervals_.push_back(interval_s);
+  if (intervals_.size() > kIntervalWindow)
+  {
+    intervals_.erase(intervals_.begin());
+  }
+  refresh();
+}
+
+void FrameTiming::clear()
+{
+  intervals_.clear();
+  refresh();
+}
+
 struct GestureStateMachine::Impl
 {
   GestureParams params;
@@ -569,30 +641,25 @@ struct GestureStateMachine::Impl
   bool has_time{false};
   double last_time_s{0.0};
 
-  // The frame rate as this machine sees it, for all people: the last frame intervals, and the
-  // times derived from them (see the gap rule in gesture_arm.hpp)
-  std::vector<double> intervals;
-  bool rate_known{false};    // at least kMinIntervals intervals
-  double median_s{0.0};      // the median interval, when known
-  double gap_recall_s{0.0};  // unjudgeable time that does not break a recall hold
-  double gap_hold_s{0.0};    // the same for a confirm or point hold
-  double owner_grace_s{0.0}; // time after the owner's tag was seen that a hold may still go on
-  uint64_t frame_count{0};   // frames seen since the machine was made or reset
-  bool slow_logged{false};   // the log has said that confirm and point are refused
+  // The frame rate as this machine sees it, for all people, and the limits derived from it (see
+  // the gap rule in gesture_arm.hpp)
+  FrameTiming timing;
+  uint64_t frame_count{0}; // frames seen since the machine was made or reset
+  bool slow_logged{false}; // the log has said that confirm and point are refused
 
-  double gap_for(Pose pose) const { return pose == Pose::Recall ? gap_recall_s : gap_hold_s; }
-
-  // Confirm and point need a known frame rate of at least kMinConfirmFps
-  bool rate_allows_hold_poses() const { return rate_known && median_s <= 1.0 / kMinConfirmFps + kEps; }
+  double gap_for(Pose pose) const
+  {
+    return pose == Pose::Recall ? timing.gap_recall_s() : timing.gap_hold_s();
+  }
 
   // Said once each time the rate is found too slow while someone shows a confirm or point pose
   void warn_if_too_slow()
   {
-    if (!rate_known)
+    if (!timing.rate_known())
     {
       return;
     }
-    if (rate_allows_hold_poses())
+    if (timing.allows_hold_poses())
     {
       slow_logged = false;
     }
@@ -601,57 +668,8 @@ struct GestureStateMachine::Impl
       slow_logged = true;
       spdlog::warn("gesture_arm: the frame rate is about {:.1f} frames per second, below {:.0f}: "
                    "confirm and point are not issued (a recall still is)",
-                   1.0 / median_s, kMinConfirmFps);
+                   1.0 / timing.median_s(), kMinHoldPoseFps);
     }
-  }
-
-  void refresh_limits()
-  {
-    gap_recall_s = gap_hold_s = params.max_gap_s;
-    owner_grace_s = params.owner_fresh_grace_s;
-    rate_known = intervals.size() >= kMinIntervals;
-    median_s = 0.0;
-    if (!rate_known)
-    {
-      return; // the frame rate is not known yet
-    }
-    // N lost frames in a row are N + 1 intervals from the last frame that showed the pose to the
-    // next, and N frames without the owner's tag put the last one N intervals after the tag;
-    // half an interval more in each case is room for frame times that are not even
-    median_s = median_of(intervals);
-    const double missing = static_cast<double>(params.max_missing_frames);
-    const auto gap_at = [&](double interval_s)
-    {
-      const double widened =
-          params.max_gap_s +
-          slow_stream_weight(interval_s) * std::max(0.0, (missing + 1.5) * interval_s - params.max_gap_s);
-      return std::max(params.max_gap_s, std::min(widened, kMaxGapS));
-    };
-    gap_hold_s = gap_at(median_s);
-    // a recall errs toward firing: the slow intervals count, and consecutive frames always continue a hold
-    const double upper_s = percentile_of(intervals, kRecallGapPercentile);
-    gap_recall_s = std::max(gap_at(upper_s), 1.5 * upper_s);
-    const double weight = slow_stream_weight(median_s);
-    owner_grace_s += weight * std::max(0.0, std::min((missing + 0.5) * median_s, kMaxOwnerGraceS) -
-                                                params.owner_fresh_grace_s);
-    // for confirm and point both stay below the hold time less one frame: they cannot make a hold
-    const double limit_s = std::max(0.0, params.hold_s - median_s - 2.0 * kEps);
-    gap_hold_s = std::min(gap_hold_s, limit_s);
-    owner_grace_s = std::min(owner_grace_s, limit_s);
-  }
-
-  void note_interval(double interval_s)
-  {
-    if (!std::isfinite(interval_s) || !(interval_s > 0.0))
-    {
-      return;
-    }
-    intervals.push_back(interval_s);
-    if (intervals.size() > kIntervalWindow)
-    {
-      intervals.erase(intervals.begin());
-    }
-    refresh_limits();
   }
 
   // A clock step back or a time that is not finite: every hold and waiting confirm goes, the
@@ -661,10 +679,9 @@ struct GestureStateMachine::Impl
   void forget_everything()
   {
     people.clear();
-    intervals.clear();
+    timing.clear();
     frame_count = 0;
     slow_logged = false;
-    refresh_limits();
   }
 
   void start_hold(Person& p, Pose pose, double t)
@@ -785,7 +802,7 @@ struct GestureStateMachine::Impl
     const double frame_s = has_time ? t - last_time_s : 0.0;
     if (has_time)
     {
-      note_interval(frame_s);
+      timing.note_interval(frame_s);
     }
     last_time_s = t;
     has_time = true;
@@ -830,7 +847,7 @@ struct GestureStateMachine::Impl
         person.owner_fresh_frame.reset();
       }
       person.owner_ok = !params.require_owner ||
-                        (person.owner_fresh_s && t - *person.owner_fresh_s <= owner_grace_s + kEps);
+                        (person.owner_fresh_s && t - *person.owner_fresh_s <= timing.owner_grace_s() + kEps);
       if (!person.owner_ok)
       {
         person.confirm_s.reset(); // a later point needs a new confirm
@@ -938,7 +955,7 @@ struct GestureStateMachine::Impl
         {
           continue;
         }
-        if (!rate_allows_hold_poses())
+        if (!timing.allows_hold_poses())
         {
           continue; // too slow, or not yet known: see warn_if_too_slow
         }
@@ -989,7 +1006,8 @@ GestureStateMachine::GestureStateMachine(const GestureParams& params) : impl_(st
 {
   validate(params);
   impl_->params = params;
-  impl_->refresh_limits();
+  impl_->timing =
+      FrameTiming(params.max_gap_s, params.max_missing_frames, params.hold_s, params.owner_fresh_grace_s);
 }
 
 GestureStateMachine::~GestureStateMachine() = default;

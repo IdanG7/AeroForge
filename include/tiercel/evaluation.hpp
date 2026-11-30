@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace tc
@@ -211,7 +212,19 @@ struct GestureWindow
   uint64_t start{0}; // frame indices, both inclusive
   uint64_t end{0};
   IntentKind kind{IntentKind::Recall};
+  // Taught windows only: the name the owner gave the pose. Required for IntentKind::Taught
+  // and empty for the other kinds. An intent detects a taught window only when this equals
+  // Intent::name.
+  std::string name;
 };
+
+// Why `name` cannot be the name of a taught gesture, or an empty string when it can. The rule
+// is the one of the taught-gesture file (design section 3.7): ^[a-z][a-z0-9_]{1,31}$, and not
+// one of taught::kReservedNames. Names in ground-truth files are untrusted input.
+std::string taught_name_problem(const std::string& name);
+
+// What to show for a window: its name for a taught gesture, the gesture name for the others.
+std::string gesture_label(const GestureWindow& window);
 
 // The names used in gesture files: the same strings as to_string(IntentKind). Kept here
 // (not by calling to_string) so the evaluation code needs nothing from tc_perception; a
@@ -221,16 +234,20 @@ std::optional<IntentKind> gesture_from_name(const std::string& name);
 
 // Reads a JSON Lines file, one object per window:
 //   {"start": 100, "end": 140, "gesture": "recall"}
-// Frames outside every window are negatives, so a file without windows is valid. Throws
-// std::runtime_error naming the file and line on malformed input (unknown gesture name,
+//   {"start": 200, "end": 240, "gesture": "taught", "name": "wing_up_left"}
+// "name" is required for "taught" and refused for the other gestures, so files written
+// before taught gestures load unchanged. Frames outside every window are negatives, so a
+// file without windows is valid. Throws std::runtime_error naming the file and line on
+// malformed input (unknown gesture name, a taught name that breaks taught_name_problem,
 // start after end, missing key). Windows are returned sorted by start.
 std::vector<GestureWindow> load_gesture_truth(const std::string& path);
 
-// Writes the same format, replacing `path` only when the whole file was written.
+// Writes the same format, replacing `path` only when the whole file was written. Throws
+// std::invalid_argument, writing nothing, when a window's name does not fit its kind.
 void save_gesture_truth(const std::vector<GestureWindow>& windows, const std::string& path);
 
 // Inserts a window keeping the list sorted by start. Throws std::invalid_argument when
-// start > end.
+// start > end, when a taught window has no valid name, or when another kind has a name.
 void add_gesture_window(std::vector<GestureWindow>& windows, const GestureWindow& window);
 // Removes every window that contains `frame`; returns how many.
 size_t remove_gesture_windows_at(std::vector<GestureWindow>& windows, uint64_t frame);
@@ -246,16 +263,26 @@ struct GestureScore
 {
   uint64_t frames{0};
   double duration_s{0.0};
-  std::map<std::string, GestureKindScore> by_kind; // by gesture name; only kinds with events
+  // By gesture name; only kinds with events. Every taught gesture is summed under "taught".
+  std::map<std::string, GestureKindScore> by_kind;
+  // By taught name; only names with events. In the JSON, not in metrics(), so the list of
+  // gate metrics stays the same whatever the owner taught.
+  std::map<std::string, GestureKindScore> by_taught_name;
   uint64_t events{0};
   uint64_t detected_events{0};
   double gesture_recall{0.0};
   // Intents outside every window, merged per run: false intents of the same kind from the
   // same track id that start within 1 s of the first intent of the run count once.
-  uint64_t false_triggers{0}; // all kinds: false_recall + false_confirm + false_point
+  uint64_t false_triggers{0}; // all kinds: false_recall + false_confirm + false_point + false_taught
   uint64_t false_recall{0};
   uint64_t false_confirm{0};
-  uint64_t false_point{0}; // point_left and point_right together
+  uint64_t false_point{0};  // point_left and point_right together
+  uint64_t false_taught{0}; // taught intents that detected no window of their own name; 0 when
+                            // no taught gesture runs, so existing gates read the same
+  // Of the false taught intents (merged into runs as above), those issued inside a window
+  // of another gesture. The two are separate measures and never overlap:
+  uint64_t taught_during_recall{0}; // inside a recall window (up to the grace after it)
+  uint64_t taught_confusions{0};    // inside a window of another taught name, confirm or a point
   double false_triggers_per_min{0.0};
   uint64_t missed_recall{0};       // events of kind recall that were not detected
   double mean_latency_frames{0.0}; // detected events: first matching intent minus window start
@@ -269,8 +296,9 @@ class GestureEvaluator
 {
 public:
   // `fps` converts frame indices to seconds (for the 1 s merging and the per-minute rate).
-  // An intent of the window's kind issued from the window's start up to `grace_frames`
-  // after its end detects that event.
+  // An intent of the window's kind (and, for a taught window, name) issued from the window's
+  // start up to `grace_frames` after its end detects that event. Throws std::invalid_argument
+  // for a frame rate that is not above 0 or a window whose name does not fit its kind.
   GestureEvaluator(std::vector<GestureWindow> windows, double fps, uint64_t grace_frames = 15);
 
   // Call once per frame, in order, with the intents issued on that frame (possibly none).
@@ -293,8 +321,13 @@ private:
   uint64_t false_recall_{0};
   uint64_t false_confirm_{0};
   uint64_t false_point_{0};
-  // Frame of the first intent of the current false run, by (kind, track id)
-  std::map<std::pair<int, int>, uint64_t> false_run_start_;
+  uint64_t false_taught_{0};
+  uint64_t taught_during_recall_{0};
+  uint64_t taught_confusions_{0};
+  // Frame of the first intent of the current false run, by (kind, track id, taught name)
+  std::map<std::tuple<int, int, std::string>, uint64_t> false_run_start_;
+  // The same for the where-it-landed measures, by (what it landed in, track id, taught name)
+  std::map<std::tuple<int, int, std::string>, uint64_t> landed_run_start_;
 };
 
 } // namespace tc

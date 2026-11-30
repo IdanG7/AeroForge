@@ -1,0 +1,22 @@
+{
+  "format": "tiercel-taught-gestures",
+  "version": 1,
+  "features": "arm_angles_v1",
+  "feature_names": ["upper_left_deg", "fore_left_deg", "upper_right_deg", "fore_right_deg", "reach_left_sw", "reach_right_sw"],
+  "gestures": [
+    {
+      "name": "y_pose",
+      "created_utc": "2026-12-02T14:11:02Z",
+      "setup": {"pose_model": "mediapipe_pose", "input_mirrored": true, "frame_interval_s": 0.205},
+      "demonstrations": [
+        {"frames": 9, "median": [134.0, 135.0, 136.0, 135.5, 1.495, 1.49], "jitter": [3.0, 3.5, 4.0, 3.2, 0.055, 0.04]},
+        {"frames": 9, "median": [135.0, 136.0, 135.5, 134.5, 1.49, 1.5], "jitter": [3.5, 4.0, 3.2, 3.8, 0.04, 0.05]},
+        {"frames": 9, "median": [136.0, 135.5, 134.5, 134.0, 1.5, 1.51], "jitter": [4.0, 3.2, 3.8, 3.0, 0.05, 0.06]},
+        {"frames": 9, "median": [135.5, 134.5, 134.0, 135.0, 1.51, 1.505], "jitter": [3.2, 3.8, 3.0, 3.5, 0.06, 0.045]},
+        {"frames": 9, "median": [134.5, 134.0, 135.0, 136.0, 1.505, 1.495], "jitter": [3.8, 3.0, 3.5, 4.0, 0.045, 0.055]}
+      ],
+      "centre": [135.0, 135.0, 135.0, 135.0, 1.5, 1.5],
+      "tolerance": [12.0, 12.0, 12.0, 12.0, 0.2, 0.2]
+    }
+  ]
+}

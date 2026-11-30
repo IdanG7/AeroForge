@@ -180,9 +180,30 @@ std::unique_ptr<IPerceptionModule> make_people_count_module(const ModuleConfig& 
 // Whole-arm gestures from keypoints (`gesture_arm`).
 std::unique_ptr<IPerceptionModule> make_gesture_arm_module(const ModuleConfig& config);
 
-// The owner's taught arm poses (`gesture_taught`). Not implemented yet (B9.4): throws
-// std::logic_error.
-std::unique_ptr<IPerceptionModule> make_gesture_taught_module(const ModuleConfig& config);
+// What a taught-gestures file must have been taught under, worked out from the whole pipeline
+// config (perception_setup()): a taught pose is only as good as the camera and the model that
+// measured it, so a file is refused when the run differs (unless `setup_check: false`).
+//
+// - pose_model: the `model` parameter of the `pose_rtmpose` module ("mediapipe_pose" when not
+//   given), or "keypoint_replay" when the keypoints are replayed from a log (the log's own pose
+//   model is not known here, so a file taught on a live camera needs `setup_check: false` to run
+//   on a replayed log). Empty when the config has no keypoint source.
+// - input_mirrored: pipeline.input.mirror, or true for a webcam and false otherwise.
+// - keypoints_replayed: the keypoints come from `keypoint_replay`.
+struct PerceptionSetup
+{
+  std::string pose_model;
+  bool input_mirrored{false};
+  bool keypoints_replayed{false};
+};
+PerceptionSetup perception_setup(const PipelineConfig& config);
+
+// The owner's taught arm poses (`gesture_taught`). Reads and validates the taught-gestures file
+// named by the `file` parameter, and refuses (throws std::runtime_error naming the file and the
+// fault) a file that is missing, malformed, or taught under another setup than `setup`: the
+// module never starts with no gestures.
+std::unique_ptr<IPerceptionModule> make_gesture_taught_module(const ModuleConfig& config,
+                                                              const PerceptionSetup& setup);
 
 // Keypoints replayed from a perception log instead of a model (`keypoint_replay`).
 std::unique_ptr<IPerceptionModule> make_keypoint_replay_module(const ModuleConfig& config);

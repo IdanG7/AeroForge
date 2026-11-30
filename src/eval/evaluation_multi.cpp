@@ -3,6 +3,7 @@
 
 #include "tiercel/assignment.hpp"
 #include "tiercel/evaluation.hpp"
+#include "tiercel/taught_gestures.hpp" // only the constants: the name rule needs no tc_perception code
 
 #include <algorithm>
 #include <array>
@@ -192,15 +193,61 @@ struct GestureNameEntry
   const char* name;
 };
 
-// IntentKind::Taught is not here yet: scoring a taught gesture needs its name (B9.5). Until
-// then a "taught" window in a ground-truth file is an unknown gesture, and a taught intent is
-// counted nowhere.
-constexpr std::array<GestureNameEntry, 4> kGestureNames = {{
+// A "taught" window also carries the name the owner gave the gesture (GestureWindow::name).
+constexpr std::array<GestureNameEntry, 5> kGestureNames = {{
     {IntentKind::Recall, "recall"},
     {IntentKind::Confirm, "confirm"},
     {IntentKind::PointLeft, "point_left"},
     {IntentKind::PointRight, "point_right"},
+    {IntentKind::Taught, "taught"},
 }};
+
+constexpr size_t kMinTaughtNameLength = 2; // ^[a-z][a-z0-9_]{1,31}$
+
+// A name from a file or from the command line, safe to put into a message: at most 32
+// printable ASCII characters, anything else shown as '?'.
+std::string shown(const std::string& name)
+{
+  std::string out;
+  for (size_t i = 0; i < name.size() && i < taught::kMaxNameLength; ++i)
+  {
+    const unsigned char c = static_cast<unsigned char>(name[i]);
+    out += (c >= 0x20 && c < 0x7f) ? static_cast<char>(c) : '?';
+  }
+  return "'" + out + (name.size() > taught::kMaxNameLength ? "...'" : "'");
+}
+
+// A window's name must fit its kind: a valid taught name for a taught window, none for the others.
+void check_window_name(const GestureWindow& window)
+{
+  if (window.kind == IntentKind::Taught)
+  {
+    const std::string problem = taught_name_problem(window.name);
+    if (!problem.empty())
+    {
+      throw std::invalid_argument("a taught gesture window needs a valid name: " + problem);
+    }
+  }
+  else if (!window.name.empty())
+  {
+    throw std::invalid_argument("only a taught gesture window has a name");
+  }
+}
+
+// True when `key` has no run of false intents started within the last `fps` frames, and then
+// starts one at `frame`. The run does not move on with each intent, so a steady stream of
+// them is a new trigger every second.
+template <typename Key>
+bool starts_run(std::map<Key, uint64_t>& runs, const Key& key, uint64_t frame, double fps)
+{
+  const auto run = runs.find(key);
+  if (run != runs.end() && frame >= run->second && static_cast<double>(frame - run->second) <= fps)
+  {
+    return false;
+  }
+  runs[key] = frame;
+  return true;
+}
 
 std::string gesture_names_list()
 {
@@ -736,6 +783,35 @@ std::optional<IntentKind> gesture_from_name(const std::string& name)
   return std::nullopt;
 }
 
+std::string taught_name_problem(const std::string& name)
+{
+  if (name.size() < kMinTaughtNameLength || name.size() > taught::kMaxNameLength)
+  {
+    return shown(name) + " is not a valid taught name: it must be " + std::to_string(kMinTaughtNameLength) +
+           " to " + std::to_string(taught::kMaxNameLength) + " characters long";
+  }
+  const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+  const auto allowed = [&](char c) { return lower(c) || (c >= '0' && c <= '9') || c == '_'; };
+  if (!lower(name.front()) || !std::all_of(name.begin(), name.end(), allowed))
+  {
+    return shown(name) +
+           " is not a valid taught name: use only a-z, 0-9 and _, and start with a letter from a-z";
+  }
+  for (const char* reserved : taught::kReservedNames)
+  {
+    if (name == reserved)
+    {
+      return shown(name) + " is a reserved name (it names a fixed gesture or is a word the tools use)";
+    }
+  }
+  return "";
+}
+
+std::string gesture_label(const GestureWindow& window)
+{
+  return window.kind == IntentKind::Taught ? window.name : std::string(gesture_name(window.kind));
+}
+
 std::vector<GestureWindow> load_gesture_truth(const std::string& path)
 {
   std::vector<GestureWindow> windows;
@@ -753,10 +829,32 @@ std::vector<GestureWindow> load_gesture_truth(const std::string& path)
                        const auto kind = gesture_from_name(name);
                        if (!kind)
                        {
-                         throw std::runtime_error("unknown gesture '" + name +
-                                                  "' (use one of: " + gesture_names_list() + ")");
+                         throw std::runtime_error("unknown gesture " + shown(name) +
+                                                  " (use one of: " + gesture_names_list() + ")");
                        }
                        w.kind = *kind;
+                       if (w.kind == IntentKind::Taught)
+                       {
+                         const auto given = j.find("name");
+                         if (given == j.end())
+                         {
+                           throw std::runtime_error("a taught window needs a \"name\"");
+                         }
+                         if (!given->is_string())
+                         {
+                           throw std::runtime_error("\"name\" must be a string");
+                         }
+                         w.name = given->get<std::string>();
+                         const std::string problem = taught_name_problem(w.name);
+                         if (!problem.empty())
+                         {
+                           throw std::runtime_error("\"name\": " + problem);
+                         }
+                       }
+                       else if (j.contains("name"))
+                       {
+                         throw std::runtime_error("\"name\" is only for taught windows (gesture \"taught\")");
+                       }
                        windows.push_back(w);
                      });
   std::stable_sort(windows.begin(), windows.end(),
@@ -766,6 +864,10 @@ std::vector<GestureWindow> load_gesture_truth(const std::string& path)
 
 void save_gesture_truth(const std::vector<GestureWindow>& windows, const std::string& path)
 {
+  for (const GestureWindow& w : windows)
+  {
+    check_window_name(w); // before anything is written
+  }
   std::string text;
   for (const GestureWindow& w : windows)
   {
@@ -773,6 +875,10 @@ void save_gesture_truth(const std::vector<GestureWindow>& windows, const std::st
     line["start"] = w.start;
     line["end"] = w.end;
     line["gesture"] = gesture_name(w.kind);
+    if (w.kind == IntentKind::Taught)
+    {
+      line["name"] = w.name;
+    }
     text += line.dump() + "\n";
   }
   write_atomically(path, text);
@@ -784,6 +890,7 @@ void add_gesture_window(std::vector<GestureWindow>& windows, const GestureWindow
   {
     throw std::invalid_argument("a gesture window cannot start after it ends");
   }
+  check_window_name(window);
   const auto at =
       std::upper_bound(windows.begin(), windows.end(), window,
                        [](const GestureWindow& a, const GestureWindow& b) { return a.start < b.start; });
@@ -808,6 +915,7 @@ GestureEvaluator::GestureEvaluator(std::vector<GestureWindow> windows, double fp
   }
   for (const GestureWindow& w : windows)
   {
+    check_window_name(w);
     events_.push_back(Event{w, std::nullopt});
   }
 }
@@ -817,13 +925,18 @@ void GestureEvaluator::add(uint64_t frame_index, const std::vector<Intent>& inte
   ++frames_;
   last_frame_ = frame_index;
 
+  // A window is open from its first frame to `grace_frames_` after its last
+  const auto is_open = [&](const Event& e)
+  { return frame_index >= e.window.start && frame_index <= e.window.end + grace_frames_; };
+
   for (const Intent& intent : intents)
   {
+    // The same kind and, for a taught gesture, the same name
+    const bool taught = intent.kind == IntentKind::Taught;
     bool matched = false;
     for (Event& e : events_)
     {
-      if (e.window.kind == intent.kind && frame_index >= e.window.start &&
-          frame_index <= e.window.end + grace_frames_)
+      if (e.window.kind == intent.kind && (!taught || e.window.name == intent.name) && is_open(e))
       {
         matched = true;
         if (!e.first_hit)
@@ -836,18 +949,44 @@ void GestureEvaluator::add(uint64_t frame_index, const std::vector<Intent>& inte
     {
       continue;
     }
-    // False intents of one kind from one person, starting within a second of the first of
-    // them, are one false trigger. The run does not move on with each intent, so a steady
-    // stream of them is a new trigger every second.
-    const auto key = std::make_pair(static_cast<int>(intent.kind), intent.track_id);
-    const auto run = false_run_start_.find(key);
-    const bool same_run = run != false_run_start_.end() && frame_index >= run->second &&
-                          static_cast<double>(frame_index - run->second) <= fps_;
-    if (same_run)
+
+    // A taught intent that detected nothing may have landed in the window of another gesture.
+    // Where it landed is merged into runs like the false triggers themselves, separately, so a
+    // run that began outside the window does not hide the intent that lands inside it.
+    const std::string taught_name = taught ? intent.name : std::string();
+    if (taught)
+    {
+      constexpr int kNowhere = 0;
+      constexpr int kInRecall = 1;
+      constexpr int kInOther = 2;
+      int landed = kNowhere; // a recall window wins over any other window that is open as well
+      for (const Event& e : events_)
+      {
+        if (is_open(e))
+        {
+          landed = e.window.kind == IntentKind::Recall ? kInRecall : std::max(landed, kInOther);
+          if (landed == kInRecall)
+          {
+            break;
+          }
+        }
+      }
+      if (landed != kNowhere &&
+          starts_run(landed_run_start_, std::make_tuple(landed, intent.track_id, taught_name), frame_index,
+                     fps_))
+      {
+        ++(landed == kInRecall ? taught_during_recall_ : taught_confusions_);
+      }
+    }
+
+    // False intents of one kind from one person (and one taught name), starting within a
+    // second of the first of them, are one false trigger.
+    if (!starts_run(false_run_start_,
+                    std::make_tuple(static_cast<int>(intent.kind), intent.track_id, taught_name), frame_index,
+                    fps_))
     {
       continue;
     }
-    false_run_start_[key] = frame_index;
     switch (intent.kind)
     {
       case IntentKind::Recall:
@@ -861,8 +1000,7 @@ void GestureEvaluator::add(uint64_t frame_index, const std::vector<Intent>& inte
         ++false_point_;
         break;
       case IntentKind::Taught:
-        // Not a fixed gesture: counted by none of the fixed false-trigger measures.
-        // B9.5 adds real scoring of taught intents.
+        ++false_taught_;
         break;
     }
   }
@@ -876,7 +1014,10 @@ GestureScore GestureEvaluator::score() const
   s.false_recall = false_recall_;
   s.false_confirm = false_confirm_;
   s.false_point = false_point_;
-  s.false_triggers = false_recall_ + false_confirm_ + false_point_;
+  s.false_taught = false_taught_;
+  s.taught_during_recall = taught_during_recall_;
+  s.taught_confusions = taught_confusions_;
+  s.false_triggers = false_recall_ + false_confirm_ + false_point_ + false_taught_;
   s.false_triggers_per_min =
       s.duration_s > 0.0 ? static_cast<double>(s.false_triggers) / (s.duration_s / 60.0) : 0.0;
 
@@ -888,13 +1029,24 @@ GestureScore GestureEvaluator::score() const
     {
       continue;
     }
+    // Every taught gesture counts under "taught" and again under its own name
     GestureKindScore& kind = s.by_kind[gesture_name(e.window.kind)];
+    GestureKindScore* named =
+        e.window.kind == IntentKind::Taught ? &s.by_taught_name[e.window.name] : nullptr;
     ++kind.events;
     ++s.events;
+    if (named)
+    {
+      ++named->events;
+    }
     if (e.first_hit)
     {
       ++kind.detected;
       ++s.detected_events;
+      if (named)
+      {
+        ++named->detected;
+      }
       latency_sum += static_cast<double>(*e.first_hit - e.window.start);
     }
     else if (e.window.kind == IntentKind::Recall)
@@ -902,9 +1054,12 @@ GestureScore GestureEvaluator::score() const
       ++s.missed_recall;
     }
   }
-  for (auto& entry : s.by_kind)
+  for (auto* scores : {&s.by_kind, &s.by_taught_name})
   {
-    entry.second.recall = ratio(entry.second.detected, entry.second.events);
+    for (auto& entry : *scores)
+    {
+      entry.second.recall = ratio(entry.second.detected, entry.second.events);
+    }
   }
   s.gesture_recall = ratio(s.detected_events, s.events);
   s.mean_latency_frames = s.detected_events > 0 ? latency_sum / static_cast<double>(s.detected_events) : 0.0;
@@ -913,19 +1068,29 @@ GestureScore GestureEvaluator::score() const
 
 std::string GestureScore::json() const
 {
-  std::string kinds;
-  for (const auto& [name, k] : by_kind)
+  // The names are escaped as JSON: those of a score built from windows passed taught_name_problem,
+  // but a score is plain data and its keys can be anything (bytes that are not UTF-8 become U+FFFD)
+  const auto list = [](const std::map<std::string, GestureKindScore>& scores)
   {
-    kinds += fmt::format("{}\"{}\": {{\"events\": {}, \"detected\": {}, \"recall\": {:.4f}}}",
-                         kinds.empty() ? "" : ", ", name, k.events, k.detected, k.recall);
-  }
+    std::string text;
+    for (const auto& [name, k] : scores)
+    {
+      text += fmt::format(
+          "{}{}: {{\"events\": {}, \"detected\": {}, \"recall\": {:.4f}}}", text.empty() ? "" : ", ",
+          Json(name).dump(-1, ' ', false, Json::error_handler_t::replace), k.events, k.detected, k.recall);
+    }
+    return text;
+  };
   return fmt::format(
       "{{\"frames\": {}, \"duration_s\": {:.3f}, \"events\": {}, \"detected_events\": {}, "
       "\"gesture_recall\": {:.4f}, \"false_triggers\": {}, \"false_recall\": {}, \"false_confirm\": {}, "
-      "\"false_point\": {}, \"false_triggers_per_min\": {:.3f}, "
-      "\"missed_recall\": {}, \"mean_latency_frames\": {:.2f}, \"by_kind\": {{{}}}}}",
+      "\"false_point\": {}, \"false_taught\": {}, \"taught_confusions\": {}, "
+      "\"taught_during_recall\": {}, \"false_triggers_per_min\": {:.3f}, "
+      "\"missed_recall\": {}, \"mean_latency_frames\": {:.2f}, \"by_kind\": {{{}}}, "
+      "\"by_taught_name\": {{{}}}}}",
       frames, duration_s, events, detected_events, gesture_recall, false_triggers, false_recall,
-      false_confirm, false_point, false_triggers_per_min, missed_recall, mean_latency_frames, kinds);
+      false_confirm, false_point, false_taught, taught_confusions, taught_during_recall,
+      false_triggers_per_min, missed_recall, mean_latency_frames, list(by_kind), list(by_taught_name));
 }
 
 std::map<std::string, double> GestureScore::metrics() const
@@ -937,6 +1102,9 @@ std::map<std::string, double> GestureScore::metrics() const
       {"false_recall", static_cast<double>(false_recall)},
       {"false_confirm", static_cast<double>(false_confirm)},
       {"false_point", static_cast<double>(false_point)},
+      {"false_taught", static_cast<double>(false_taught)},
+      {"taught_confusions", static_cast<double>(taught_confusions)},
+      {"taught_during_recall", static_cast<double>(taught_during_recall)},
       {"false_triggers_per_min", false_triggers_per_min},
       {"missed_recall", static_cast<double>(missed_recall)},
   };
@@ -949,6 +1117,8 @@ std::map<std::string, double> GestureScore::metrics() const
   {
     m["mean_latency_frames"] = mean_latency_frames;
   }
+  // "taught_recall" is every taught gesture together; one metric per taught name would make
+  // the list of gate metrics depend on what the owner taught, so by_taught_name is left out
   for (const auto& [name, k] : by_kind)
   {
     m[name + "_recall"] = k.recall;

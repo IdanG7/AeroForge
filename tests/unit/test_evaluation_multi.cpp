@@ -485,53 +485,6 @@ struct FalseIntent
   int track_id;
 };
 
-TEST_CASE(
-    "Until taught gestures are scored, a taught intent counts as nothing and a taught window is refused",
-    "[evaluation][gestures]")
-{
-  SECTION("a taught intent is not a false trigger of any fixed kind and does not detect a recall window")
-  {
-    tc::GestureWindow window;
-    window.start = 10;
-    window.end = 40;
-    window.kind = tc::IntentKind::Recall;
-    tc::GestureEvaluator eval({window}, 30.0);
-    for (uint64_t f = 0; f < 100; ++f)
-    {
-      std::vector<tc::Intent> now;
-      if (f == 20 || f == 80) // one inside the recall window, one outside every window
-      {
-        tc::Intent taught = intent(tc::IntentKind::Taught, 1);
-        taught.name = "wing_up_left";
-        now.push_back(taught);
-      }
-      eval.add(f, now);
-    }
-    const tc::GestureScore s = eval.score();
-    REQUIRE(s.false_triggers == 0);
-    REQUIRE(s.false_recall == 0);
-    REQUIRE(s.false_confirm == 0);
-    REQUIRE(s.false_point == 0);
-    REQUIRE(s.metrics().at("recall_recall") == 0.0); // the window was not detected
-  }
-
-  SECTION("a ground-truth file with a taught window does not load")
-  {
-    const std::string path =
-        write_temp("gest_taught.jsonl", "{\"start\":1,\"end\":9,\"gesture\":\"taught\",\"name\":\"x\"}\n");
-    REQUIRE_THROWS_WITH(tc::load_gesture_truth(path), ContainsSubstring("unknown gesture 'taught'"));
-  }
-
-  SECTION("no gate metric is offered for taught gestures")
-  {
-    for (const std::string& name : tc::GestureScore::metric_names())
-    {
-      INFO(name);
-      REQUIRE(name.find("taught") == std::string::npos);
-    }
-  }
-}
-
 // No windows at all, so every intent is false. 30 fps, 400 frames.
 tc::GestureScore run_false(const std::vector<FalseIntent>& issued)
 {
@@ -915,20 +868,559 @@ TEST_CASE("Gesture names match the intent names", "[evaluation_multi]")
       break;
     }
     INFO("IntentKind value " << value << " (" << tc::to_string(kind) << ")");
-    if (kind == tc::IntentKind::Taught)
-    {
-      // Not scored until B9.5: no name in the table, so a "taught" window cannot be loaded
-      REQUIRE(std::string(tc::gesture_name(kind)) == "unknown");
-      REQUIRE_FALSE(tc::gesture_from_name("taught").has_value());
-      ++checked;
-      continue;
-    }
     REQUIRE(std::string(tc::gesture_name(kind)) == tc::to_string(kind));
     REQUIRE(tc::gesture_from_name(tc::to_string(kind)) == std::optional<tc::IntentKind>(kind));
     ++checked;
   }
   REQUIRE(checked == kExpectedKinds);
   REQUIRE_FALSE(tc::gesture_from_name("wave").has_value());
+}
+
+// ── Taught gestures (B9.5) ───────────────────────────────────────────────
+
+namespace
+{
+
+tc::GestureWindow taught_window(uint64_t start, uint64_t end, const std::string& name)
+{
+  tc::GestureWindow w;
+  w.start = start;
+  w.end = end;
+  w.kind = tc::IntentKind::Taught;
+  w.name = name;
+  return w;
+}
+
+struct Issued
+{
+  uint64_t frame;
+  tc::IntentKind kind;
+  std::string name; // taught only
+  int track_id;
+};
+
+Issued fixed_at(uint64_t frame, tc::IntentKind kind, int track_id = 1)
+{
+  return Issued{frame, kind, "", track_id};
+}
+
+Issued taught_at(uint64_t frame, const std::string& name, int track_id = 1)
+{
+  return Issued{frame, tc::IntentKind::Taught, name, track_id};
+}
+
+// Runs frames 0 .. frames-1 at 30 fps and issues what `issued` lists on the frame it names.
+tc::GestureScore run_mixed(const std::vector<tc::GestureWindow>& windows, uint64_t frames,
+                           const std::vector<Issued>& issued, uint64_t grace = 15)
+{
+  tc::GestureEvaluator eval(windows, 30.0, grace);
+  for (uint64_t f = 0; f < frames; ++f)
+  {
+    std::vector<tc::Intent> now;
+    for (const Issued& i : issued)
+    {
+      if (i.frame == f)
+      {
+        tc::Intent made = intent(i.kind, i.track_id);
+        made.name = i.name;
+        now.push_back(made);
+      }
+    }
+    eval.add(f, now);
+  }
+  return eval.score();
+}
+
+std::string gesture_line(const std::string& gesture, const std::string& name_field)
+{
+  return "{\"start\": 1, \"end\": 5, \"gesture\": \"" + gesture + "\"" + name_field + "}";
+}
+
+} // namespace
+
+TEST_CASE("Taught windows are scored by name on a hand-scored clip", "[evaluation_multi][taught]")
+{
+  using tc::IntentKind;
+  // Grace 15 frames, 30 fps, 900 frames. A window is open from its start to its end + 15.
+  const std::vector<tc::GestureWindow> windows = {
+      window(100, 140, IntentKind::Recall),    // open [100, 155]
+      taught_window(200, 230, "wing_up_left"), // [200, 245]
+      taught_window(300, 330, "out_and_up"),   // [300, 345]
+      taught_window(500, 530, "wing_up_left"), // [500, 545]
+      window(600, 620, IntentKind::Confirm),   // [600, 635]
+  };
+  const std::vector<Issued> issued = {
+      fixed_at(110, IntentKind::Recall), // detects the recall window, latency 10
+      taught_at(120, "wing_up_left"),    // inside the recall window: false, taught during recall
+      taught_at(210, "wing_up_left"),    // detects the first wing_up_left window, latency 10
+      taught_at(212, "wing_up_left"),    // a repeat: no effect
+      taught_at(305, "wing_up_left"),    // inside out_and_up's window with the wrong name: confusion
+      taught_at(320, "out_and_up"),      // detects out_and_up, latency 20
+      taught_at(520, "out_and_up"),      // inside the second wing_up_left window: confusion
+      taught_at(610, "wing_up_left"),    // inside the confirm window: confusion
+      taught_at(750, "wing_up_left"),    // outside every window: false only
+      taught_at(760, "wing_up_left"),    // 10 frames later, same person and name: the same run
+  };
+  const tc::GestureScore s = run_mixed(windows, 900, issued);
+
+  REQUIRE(s.events == 5);
+  REQUIRE(s.detected_events == 3);
+  REQUIRE(s.gesture_recall == Approx(0.6));
+  REQUIRE(s.by_kind.at("recall").detected == 1);
+  REQUIRE(s.by_kind.at("confirm").events == 1);
+  REQUIRE(s.by_kind.at("confirm").detected == 0);
+  REQUIRE(s.by_kind.at("taught").events == 3);
+  REQUIRE(s.by_kind.at("taught").detected == 2);
+  REQUIRE(s.by_kind.at("taught").recall == Approx(2.0 / 3.0));
+  REQUIRE(s.by_taught_name.at("wing_up_left").events == 2);
+  REQUIRE(s.by_taught_name.at("wing_up_left").detected == 1);
+  REQUIRE(s.by_taught_name.at("wing_up_left").recall == Approx(0.5));
+  REQUIRE(s.by_taught_name.at("out_and_up").events == 1);
+  REQUIRE(s.by_taught_name.at("out_and_up").recall == Approx(1.0));
+  REQUIRE(s.by_taught_name.size() == 2);
+  REQUIRE(s.mean_latency_frames == Approx((10.0 + 10.0 + 20.0) / 3.0));
+
+  REQUIRE(s.false_taught == 5); // 120, 305, 520, 610, 750 (with 760)
+  REQUIRE(s.false_recall == 0);
+  REQUIRE(s.false_confirm == 0);
+  REQUIRE(s.false_point == 0);
+  REQUIRE(s.false_triggers == 5);                    // false_taught is part of false_triggers
+  REQUIRE(s.false_triggers_per_min == Approx(10.0)); // 5 in 30 s
+  REQUIRE(s.taught_during_recall == 1);              // 120
+  REQUIRE(s.taught_confusions == 3);                 // 305, 520, 610
+  REQUIRE(s.missed_recall == 0);
+
+  const auto m = s.metrics();
+  REQUIRE(m.at("taught_recall") == Approx(2.0 / 3.0));
+  REQUIRE(m.at("false_taught") == 5.0);
+  REQUIRE(m.at("taught_confusions") == 3.0);
+  REQUIRE(m.at("taught_during_recall") == 1.0);
+  REQUIRE(m.at("false_triggers") == 5.0);
+  REQUIRE(m.at("gesture_recall") == Approx(0.6));
+  REQUIRE_THAT(s.json(), ContainsSubstring("\"false_taught\": 5"));
+  REQUIRE_THAT(s.json(), ContainsSubstring("\"taught_confusions\": 3"));
+  REQUIRE_THAT(s.json(), ContainsSubstring("\"taught_during_recall\": 1"));
+  REQUIRE_THAT(s.json(), ContainsSubstring("\"wing_up_left\": {\"events\": 2, \"detected\": 1"));
+  REQUIRE_THAT(s.json(), ContainsSubstring("\"out_and_up\": {\"events\": 1, \"detected\": 1"));
+}
+
+TEST_CASE("A taught intent detects a taught window only when kind and name both match",
+          "[evaluation_multi][taught]")
+{
+  using tc::IntentKind;
+  const std::vector<tc::GestureWindow> one = {taught_window(10, 40, "wing_up_left")};
+
+  SECTION("the right name inside the window")
+  {
+    const auto s = run_mixed(one, 100, {taught_at(20, "wing_up_left")});
+    REQUIRE(s.by_taught_name.at("wing_up_left").detected == 1);
+    REQUIRE(s.false_taught == 0);
+    REQUIRE(s.false_triggers == 0);
+  }
+  SECTION("a different name inside the window")
+  {
+    const auto s = run_mixed(one, 100, {taught_at(20, "out_and_up")});
+    REQUIRE(s.by_taught_name.at("wing_up_left").detected == 0);
+    REQUIRE(s.false_taught == 1);
+    REQUIRE(s.taught_confusions == 1); // it landed in the window of another taught name
+    REQUIRE(s.taught_during_recall == 0);
+  }
+  SECTION("a name that only starts like the window's name")
+  {
+    const auto s = run_mixed(one, 100, {taught_at(20, "wing_up_left2"), taught_at(80, "wing_up")});
+    REQUIRE(s.by_taught_name.at("wing_up_left").detected == 0);
+    REQUIRE(s.false_taught == 2);
+  }
+  SECTION("a fixed intent inside a taught window is a false intent of its own kind")
+  {
+    const auto s = run_mixed(one, 100, {fixed_at(20, IntentKind::Recall)});
+    REQUIRE(s.by_taught_name.at("wing_up_left").detected == 0);
+    REQUIRE(s.false_recall == 1);
+    REQUIRE(s.false_taught == 0);
+    REQUIRE(s.false_triggers == 1);
+  }
+  SECTION("the right name inside the grace after the window, and one frame past it")
+  {
+    const auto inside = run_mixed(one, 100, {taught_at(55, "wing_up_left")}); // 40 + 15
+    REQUIRE(inside.by_taught_name.at("wing_up_left").detected == 1);
+    const auto late = run_mixed(one, 100, {taught_at(56, "wing_up_left")});
+    REQUIRE(late.by_taught_name.at("wing_up_left").detected == 0);
+    REQUIRE(late.false_taught == 1);
+  }
+  SECTION("the right name before the window")
+  {
+    const auto s = run_mixed(one, 100, {taught_at(9, "wing_up_left")});
+    REQUIRE(s.by_taught_name.at("wing_up_left").detected == 0);
+    REQUIRE(s.false_taught == 1);
+  }
+  SECTION("two windows of different names that overlap are detected each by its own name")
+  {
+    const std::vector<tc::GestureWindow> both = {taught_window(10, 40, "wing_up_left"),
+                                                 taught_window(30, 60, "out_and_up")};
+    const auto s = run_mixed(both, 100, {taught_at(35, "out_and_up")});
+    REQUIRE(s.by_taught_name.at("out_and_up").detected == 1);
+    REQUIRE(s.by_taught_name.at("wing_up_left").detected == 0);
+    REQUIRE(s.false_taught == 0);
+  }
+  SECTION("one intent detects every window of its name that is open")
+  {
+    const std::vector<tc::GestureWindow> twice = {taught_window(10, 40, "wing_up_left"),
+                                                  taught_window(30, 60, "wing_up_left")};
+    const auto s = run_mixed(twice, 100, {taught_at(35, "wing_up_left")});
+    REQUIRE(s.by_taught_name.at("wing_up_left").events == 2);
+    REQUIRE(s.by_taught_name.at("wing_up_left").detected == 2);
+  }
+}
+
+TEST_CASE("A taught intent inside a recall window is a false taught intent during recall",
+          "[evaluation_multi][taught]")
+{
+  using tc::IntentKind;
+  const std::vector<tc::GestureWindow> recall = {window(10, 40, IntentKind::Recall)};
+
+  const auto during = run_mixed(recall, 100, {taught_at(20, "wing_up_left")});
+  REQUIRE(during.taught_during_recall == 1);
+  REQUIRE(during.taught_confusions == 0);
+  REQUIRE(during.false_taught == 1);
+  REQUIRE(during.by_kind.at("recall").detected == 0); // a taught intent does not detect a recall
+  REQUIRE(during.missed_recall == 1);
+
+  const auto in_grace = run_mixed(recall, 100, {taught_at(55, "wing_up_left")});
+  REQUIRE(in_grace.taught_during_recall == 1);
+  const auto after_grace = run_mixed(recall, 100, {taught_at(56, "wing_up_left")});
+  REQUIRE(after_grace.taught_during_recall == 0);
+  REQUIRE(after_grace.false_taught == 1);
+
+  // A recall that was made, then a taught intent while the owner still holds it
+  const auto both = run_mixed(recall, 100, {fixed_at(15, IntentKind::Recall), taught_at(25, "wing_up_left")});
+  REQUIRE(both.by_kind.at("recall").detected == 1);
+  REQUIRE(both.taught_during_recall == 1);
+}
+
+TEST_CASE("A taught intent inside a window of another taught name, confirm or a point is a confusion",
+          "[evaluation_multi][taught]")
+{
+  using tc::IntentKind;
+  const std::vector<tc::GestureWindow> windows = {
+      taught_window(10, 40, "out_and_up"),
+      window(100, 130, IntentKind::Confirm),
+      window(200, 230, IntentKind::PointLeft),
+      window(300, 330, IntentKind::PointRight),
+  };
+  const auto s = run_mixed(windows, 500,
+                           {taught_at(20, "wing_up_left"), taught_at(110, "wing_up_left"),
+                            taught_at(210, "wing_up_left"), taught_at(310, "wing_up_left"),
+                            taught_at(400, "wing_up_left")});
+  REQUIRE(s.taught_confusions == 4);
+  REQUIRE(s.taught_during_recall == 0);
+  REQUIRE(s.false_taught == 5);
+  REQUIRE(s.false_triggers == 5);
+}
+
+TEST_CASE("False taught intents merge into one trigger per person and name within a second",
+          "[evaluation_multi][taught]")
+{
+  using tc::IntentKind;
+  const auto count = [](const std::vector<Issued>& issued)
+  { return run_mixed({}, 400, issued).false_taught; };
+
+  REQUIRE(count({taught_at(10, "wing_up_left"), taught_at(40, "wing_up_left")}) == 1);       // exactly 1 s
+  REQUIRE(count({taught_at(10, "wing_up_left"), taught_at(41, "wing_up_left")}) == 2);       // just over
+  REQUIRE(count({taught_at(10, "wing_up_left"), taught_at(20, "out_and_up")}) == 2);         // another name
+  REQUIRE(count({taught_at(10, "wing_up_left", 1), taught_at(20, "wing_up_left", 2)}) == 2); // another person
+  // The run does not move on with each intent
+  REQUIRE(count({taught_at(10, "wing_up_left"), taught_at(30, "wing_up_left"),
+                 taught_at(50, "wing_up_left")}) == 2);
+  // A taught run and a fixed run of the same person do not merge
+  const auto s = run_mixed({}, 100, {taught_at(10, "wing_up_left"), fixed_at(12, IntentKind::Recall)});
+  REQUIRE(s.false_taught == 1);
+  REQUIRE(s.false_recall == 1);
+  REQUIRE(s.false_triggers == 2);
+}
+
+TEST_CASE("Where a false taught intent landed is counted once per run as well", "[evaluation_multi][taught]")
+{
+  using tc::IntentKind;
+  // Two taught intents of one name 10 frames apart, both inside a recall window: one false
+  // taught, one during recall
+  const auto s = run_mixed({window(10, 100, IntentKind::Recall)}, 200,
+                           {taught_at(20, "wing_up_left"), taught_at(30, "wing_up_left")});
+  REQUIRE(s.false_taught == 1);
+  REQUIRE(s.taught_during_recall == 1);
+
+  // A false run that began before the recall window must still count the intent that lands in it
+  const auto into = run_mixed({window(20, 100, IntentKind::Recall)}, 200,
+                              {taught_at(10, "wing_up_left"), taught_at(25, "wing_up_left")});
+  REQUIRE(into.false_taught == 1);
+  REQUIRE(into.taught_during_recall == 1);
+}
+
+TEST_CASE("Taught measures are zero and absent where nothing taught runs", "[evaluation_multi][taught]")
+{
+  using tc::IntentKind;
+  const auto s = run_mixed({window(100, 140, IntentKind::Recall)}, 300, {fixed_at(110, IntentKind::Recall)});
+  REQUIRE(s.false_taught == 0);
+  REQUIRE(s.taught_confusions == 0);
+  REQUIRE(s.taught_during_recall == 0);
+  REQUIRE(s.by_kind.count("taught") == 0);
+  REQUIRE(s.by_taught_name.empty());
+  const auto m = s.metrics();
+  REQUIRE(m.at("false_taught") == 0.0);
+  REQUIRE(m.at("taught_confusions") == 0.0);
+  REQUIRE(m.at("taught_during_recall") == 0.0);
+  REQUIRE(m.count("taught_recall") == 0); // nothing to divide
+  REQUIRE(m.at("false_triggers") == 0.0);
+  REQUIRE_THAT(s.json(), ContainsSubstring("\"by_taught_name\": {}"));
+}
+
+TEST_CASE("Gate metrics for taught gestures are fixed whatever names were taught",
+          "[evaluation_multi][taught]")
+{
+  const auto names = tc::GestureScore::metric_names();
+  for (const char* expected : {"false_taught", "taught_confusions", "taught_during_recall", "taught_recall"})
+  {
+    INFO(expected);
+    REQUIRE(names.count(expected) == 1);
+  }
+
+  // Every metric a run produces is in the list, and a taught name adds none
+  const auto s = run_mixed({taught_window(10, 40, "wing_up_left"), taught_window(60, 90, "out_and_up")}, 200,
+                           {taught_at(20, "wing_up_left"), taught_at(70, "out_and_up")});
+  for (const auto& [name, value] : s.metrics())
+  {
+    INFO(name << " = " << value);
+    REQUIRE(names.count(name) == 1);
+  }
+  REQUIRE(s.metrics().count("wing_up_left_recall") == 0);
+  REQUIRE(s.metrics().count("out_and_up_recall") == 0);
+  REQUIRE(s.metrics().at("taught_recall") == Approx(1.0));
+}
+
+TEST_CASE("A taught name must be a valid taught gesture name", "[evaluation_multi][taught]")
+{
+  REQUIRE(tc::taught_name_problem("wing_up_left").empty());
+  REQUIRE(tc::taught_name_problem("ab").empty());                 // 2 characters: the shortest
+  REQUIRE(tc::taught_name_problem(std::string(32, 'a')).empty()); // 32: the longest
+  REQUIRE(tc::taught_name_problem("a1_2").empty());
+  REQUIRE(tc::taught_name_problem("recall_left").empty()); // only the exact names are reserved
+
+  const std::vector<std::string> bad = {
+      "",
+      "a",
+      std::string(33, 'a'),
+      "Wing",
+      "wing up",
+      "wing-up",
+      "1wing",
+      "_wing",
+      "wing\n",
+      std::string("wing\0x", 6),
+      "../wing",
+      "wing/up",
+      "w\xC3\xA9ing",
+      "recall",
+      "confirm",
+      "point_left",
+      "point_right",
+      "taught",
+      "unknown",
+  };
+  for (const std::string& name : bad)
+  {
+    INFO("name of " << name.size() << " bytes");
+    REQUIRE_FALSE(tc::taught_name_problem(name).empty());
+  }
+  REQUIRE_THAT(tc::taught_name_problem("recall"), ContainsSubstring("reserved"));
+  REQUIRE_THAT(tc::taught_name_problem("Wing"), ContainsSubstring("a-z"));
+  REQUIRE_THAT(tc::taught_name_problem("a"), ContainsSubstring("2 to 32"));
+}
+
+TEST_CASE("Taught windows are read from, and written to, the ground-truth file", "[evaluation_multi][taught]")
+{
+  const std::string path =
+      write_temp("gestures_taught.jsonl",
+                 "{\"start\": 300, \"end\": 320, \"gesture\": \"point_left\"}\n"
+                 "{\"start\": 200, \"end\": 240, \"gesture\": \"taught\", \"name\": \"wing_up_left\"}\n"
+                 "{\"start\": 100, \"end\": 140, \"gesture\": \"recall\"}\n");
+  const auto windows = tc::load_gesture_truth(path);
+  REQUIRE(windows.size() == 3);
+  REQUIRE(windows[0].kind == tc::IntentKind::Recall);
+  REQUIRE(windows[0].name.empty());
+  REQUIRE(windows[1].kind == tc::IntentKind::Taught);
+  REQUIRE(windows[1].name == "wing_up_left");
+  REQUIRE(windows[1].start == 200);
+  REQUIRE(windows[2].kind == tc::IntentKind::PointLeft);
+  REQUIRE(tc::gesture_label(windows[0]) == "recall");
+  REQUIRE(tc::gesture_label(windows[1]) == "wing_up_left");
+
+  const std::string out = write_temp("gestures_taught_roundtrip.jsonl", "");
+  tc::save_gesture_truth(windows, out);
+  REQUIRE_THAT(read_all(out), ContainsSubstring("{\"start\":200,\"end\":240,\"gesture\":\"taught\","
+                                                "\"name\":\"wing_up_left\"}"));
+  REQUIRE_THAT(read_all(out), ContainsSubstring("{\"start\":100,\"end\":140,\"gesture\":\"recall\"}\n"));
+  const auto back = tc::load_gesture_truth(out);
+  REQUIRE(back.size() == 3);
+  REQUIRE(back[1].name == "wing_up_left");
+  REQUIRE(back[1].kind == tc::IntentKind::Taught);
+  REQUIRE(back[0].name.empty());
+}
+
+TEST_CASE("A ground-truth file whose taught windows are wrong is refused with a clear message",
+          "[evaluation_multi][taught]")
+{
+  const std::string good = "{\"start\": 1, \"end\": 5, \"gesture\": \"recall\"}\n";
+  const auto refused = [&](const char* file, const std::string& bad_line, const std::string& message)
+  {
+    const std::string path = write_temp(file, good + bad_line + "\n");
+    INFO(bad_line);
+    REQUIRE_THROWS_WITH(tc::load_gesture_truth(path),
+                        ContainsSubstring("line 2") && ContainsSubstring(file) && ContainsSubstring(message));
+  };
+
+  refused("gt_taught_noname.jsonl", gesture_line("taught", ""), "needs a \"name\"");
+  refused("gt_name_on_recall.jsonl", gesture_line("recall", ", \"name\": \"wing_up_left\""),
+          "only for taught");
+  refused("gt_name_on_confirm.jsonl", gesture_line("confirm", ", \"name\": \"\""), "only for taught");
+  refused("gt_name_number.jsonl", gesture_line("taught", ", \"name\": 3"), "\"name\" must be a string");
+  refused("gt_name_null.jsonl", gesture_line("taught", ", \"name\": null"), "\"name\" must be a string");
+  refused("gt_name_empty.jsonl", gesture_line("taught", ", \"name\": \"\""), "2 to 32");
+  refused("gt_name_upper.jsonl", gesture_line("taught", ", \"name\": \"Wing\""), "a-z");
+  refused("gt_name_space.jsonl", gesture_line("taught", ", \"name\": \"wing up\""), "a-z");
+  refused("gt_name_dots.jsonl", gesture_line("taught", ", \"name\": \"../wing\""), "a-z");
+  refused("gt_name_newline.jsonl", gesture_line("taught", ", \"name\": \"wing\\nup\""), "a-z");
+  refused("gt_name_nul.jsonl", gesture_line("taught", ", \"name\": \"wing\\u0000up\""), "a-z");
+  refused("gt_name_unicode.jsonl", gesture_line("taught", ", \"name\": \"w\\u00e9ing\""), "a-z");
+  refused("gt_name_reserved.jsonl", gesture_line("taught", ", \"name\": \"recall\""), "reserved");
+  refused("gt_name_reserved2.jsonl", gesture_line("taught", ", \"name\": \"taught\""), "reserved");
+  refused("gt_name_short.jsonl", gesture_line("taught", ", \"name\": \"a\""), "2 to 32");
+  refused("gt_name_long.jsonl", gesture_line("taught", ", \"name\": \"" + std::string(33, 'a') + "\""),
+          "2 to 32");
+  // A taught gesture's own name where the gesture kind goes is still an unknown gesture
+  refused("gt_name_as_gesture.jsonl", gesture_line("wing_up_left", ""), "unknown gesture");
+}
+
+TEST_CASE("A refused taught name is not repeated back at length or with control characters",
+          "[evaluation_multi][taught]")
+{
+  const std::string huge(5000, 'x');
+  const std::string path =
+      write_temp("gt_name_huge.jsonl", gesture_line("taught", ", \"name\": \"" + huge + "\"") + "\n");
+  std::string message;
+  try
+  {
+    (void)tc::load_gesture_truth(path);
+  }
+  catch (const std::runtime_error& e)
+  {
+    message = e.what();
+  }
+  REQUIRE_FALSE(message.empty());
+  REQUIRE(message.size() < 400);
+
+  const std::string control =
+      write_temp("gt_name_control.jsonl", gesture_line("taught", ", \"name\": \"a\\u001b[31mb\"") + "\n");
+  message.clear();
+  try
+  {
+    (void)tc::load_gesture_truth(control);
+  }
+  catch (const std::runtime_error& e)
+  {
+    message = e.what();
+  }
+  REQUIRE_FALSE(message.empty());
+  REQUIRE(message.find('\x1b') == std::string::npos);
+}
+
+TEST_CASE("An unknown gesture name is not repeated back at length or with control characters",
+          "[evaluation_multi][taught]")
+{
+  const std::string path = write_temp(
+      "gt_gesture_huge.jsonl", gesture_line("wave\\u001b[31m\\u0001" + std::string(5000, 'x'), "") + "\n");
+  std::string message;
+  try
+  {
+    (void)tc::load_gesture_truth(path);
+  }
+  catch (const std::runtime_error& e)
+  {
+    message = e.what();
+  }
+  INFO(message.substr(0, 400));
+  REQUIRE_FALSE(message.empty());
+  CHECK(message.size() < 600U);
+  CHECK(message.find('\x1b') == std::string::npos);
+  CHECK(message.find('\x01') == std::string::npos);
+  CHECK_THAT(message, ContainsSubstring("unknown gesture"));
+  CHECK_THAT(message, ContainsSubstring("recall")); // the accepted names are still listed
+}
+
+TEST_CASE("The taught names in the score JSON are escaped", "[evaluation_multi][taught]")
+{
+  // A score built by hand can hold any key; the JSON must stay one valid line
+  tc::GestureScore s;
+  tc::GestureKindScore k;
+  k.events = 1;
+  s.by_taught_name[std::string("a\"b\\c\nd")] = k;
+  const std::string text = s.json();
+  INFO(text);
+  CHECK_THAT(text, ContainsSubstring("\"a\\\"b\\\\c\\nd\": {\"events\": 1"));
+  CHECK(text.find('\n') == std::string::npos);
+
+  // Bytes that are not UTF-8 do not make it throw
+  tc::GestureScore bytes;
+  bytes.by_taught_name[std::string("a\xff\xfe") + "b"] = k;
+  CHECK_NOTHROW(bytes.json());
+}
+
+TEST_CASE("Fixed-gesture ground truth files load and score as they did before taught gestures",
+          "[evaluation_multi][taught]")
+{
+  const auto windows = tc::load_gesture_truth(
+      write_temp("gt_old_format.jsonl", "{\"start\": 10, \"end\": 20, \"gesture\": \"recall\"}\n"
+                                        "{\"start\": 30, \"end\": 40, \"gesture\": \"point_right\"}\n"));
+  REQUIRE(windows.size() == 2);
+  REQUIRE(windows[0].name.empty());
+  const auto s =
+      run_mixed(windows, 100, {fixed_at(15, tc::IntentKind::Recall), fixed_at(60, tc::IntentKind::Confirm)});
+  REQUIRE(s.events == 2);
+  REQUIRE(s.detected_events == 1);
+  REQUIRE(s.false_confirm == 1);
+  REQUIRE(s.false_triggers == 1);
+  REQUIRE(s.false_taught == 0);
+  REQUIRE(s.by_kind.count("taught") == 0);
+}
+
+TEST_CASE("Taught windows with a name that does not fit are refused when built in code",
+          "[evaluation_multi][taught]")
+{
+  std::vector<tc::GestureWindow> windows;
+  REQUIRE_THROWS_AS(tc::add_gesture_window(windows, taught_window(1, 5, "")), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::add_gesture_window(windows, taught_window(1, 5, "Bad Name")), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::add_gesture_window(windows, taught_window(1, 5, "recall")), std::invalid_argument);
+  tc::GestureWindow named_recall = window(1, 5, tc::IntentKind::Recall);
+  named_recall.name = "wing_up_left";
+  REQUIRE_THROWS_AS(tc::add_gesture_window(windows, named_recall), std::invalid_argument);
+  REQUIRE(windows.empty());
+  tc::add_gesture_window(windows, taught_window(1, 5, "wing_up_left"));
+  REQUIRE(windows.size() == 1);
+
+  // The evaluator and the writer check as well, for windows that were not added with the helper
+  REQUIRE_THROWS_AS(tc::GestureEvaluator({taught_window(1, 5, "")}, 30.0), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::GestureEvaluator({named_recall}, 30.0), std::invalid_argument);
+  const std::string path = write_temp("gt_not_written.jsonl", "untouched");
+  REQUIRE_THROWS_AS(tc::save_gesture_truth({taught_window(1, 5, "Bad")}, path), std::invalid_argument);
+  REQUIRE(read_all(path) == "untouched");
+}
+
+TEST_CASE("Deleting a taught window by frame works like any other", "[evaluation_multi][taught]")
+{
+  std::vector<tc::GestureWindow> windows;
+  tc::add_gesture_window(windows, taught_window(100, 140, "wing_up_left"));
+  tc::add_gesture_window(windows, window(200, 230, tc::IntentKind::Confirm));
+  REQUIRE(tc::remove_gesture_windows_at(windows, 120) == 1);
+  REQUIRE(windows.size() == 1);
+  REQUIRE(windows.front().kind == tc::IntentKind::Confirm);
 }
 
 // ── Editing helpers used by tiercel-annotate ───────────────────────────
