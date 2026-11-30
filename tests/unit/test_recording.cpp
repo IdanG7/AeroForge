@@ -316,6 +316,21 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     REQUIRE(af::load_recording(dir).frames.size() == 5);
   }
 
+  SECTION("a complete last line with invalid content is an error, not a crash leftover")
+  {
+    const std::string dir = temp_dir("bad_last_row");
+    write_recording(dir);
+    // Valid JSON, but not a frame: the time is missing
+    append((fs::path(dir) / "frames.jsonl").string(), "{\"index\": 5, \"seq\": 110}\n");
+    REQUIRE_THROWS_WITH(af::load_recording(dir), ContainsSubstring("line 6"));
+
+    const std::string dir2 = temp_dir("bad_last_event");
+    write_recording(dir2);
+    append((fs::path(dir2) / "events.jsonl").string(),
+           "{\"index\": 4, \"type\": \"select\", \"roi\": [0, 0, -5, 10]}\n");
+    REQUIRE_THROWS_WITH(af::load_recording(dir2), ContainsSubstring("line 3"));
+  }
+
   SECTION("a malformed line in the middle is an error naming the line")
   {
     const std::string dir = temp_dir("corrupt");

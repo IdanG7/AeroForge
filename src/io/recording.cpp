@@ -223,8 +223,8 @@ RecordedEvent event_from(const json& j)
   return e;
 }
 
-// Reads a JSON Lines file. A malformed last line is what a crash mid-write leaves behind
-// and is dropped; a malformed line anywhere else is an error.
+// Reads a JSON Lines file. A last line that is not complete JSON is what a crash mid-write
+// leaves behind and is dropped; any other malformed or invalid line is an error.
 template <typename T, typename Parse>
 std::vector<T> read_lines(const fs::path& path, Parse parse, bool required, std::uintmax_t max_bytes)
 {
@@ -257,15 +257,26 @@ std::vector<T> read_lines(const fs::path& path, Parse parse, bool required, std:
   {
     try
     {
-      items.push_back(parse(json::parse(lines[i])));
+      json row;
+      try
+      {
+        row = json::parse(lines[i]);
+      }
+      catch (const json::parse_error&)
+      {
+        // Only text that is not JSON at all counts as cut short. A last line that is
+        // complete JSON with wrong content is corruption and is reported below.
+        if (i + 1 == lines.size())
+        {
+          spdlog::warn("recording: ignoring incomplete last line of {}", path.string());
+          break;
+        }
+        throw;
+      }
+      items.push_back(parse(row));
     }
     catch (const std::exception& e)
     {
-      if (i + 1 == lines.size())
-      {
-        spdlog::warn("recording: ignoring incomplete last line of {}", path.string());
-        break;
-      }
       throw std::runtime_error("recording: " + path.string() + " line " + std::to_string(i + 1) + ": " +
                                e.what());
     }
