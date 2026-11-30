@@ -677,7 +677,7 @@ TEST_CASE("A ten second recall hold with jitter and lost keypoints gives exactly
     for (const auto& s : samples)
     {
       tc::PerceptionOutput out;
-      out.keypoints[1] = s.keypoints;
+      out.keypoints.insert_or_assign(1, s.keypoints);
       machine.update(s.t_s, out);
       recalls += static_cast<int>(out.intents.size());
     }
@@ -1283,7 +1283,7 @@ TEST_CASE("The gesture_arm module reads keypoints and the owner from earlier mod
     frame.seq = static_cast<uint64_t>(i);
     frame.timestamp_s = static_cast<double>(i) / 30.0;
     tc::PerceptionOutput out;
-    out.keypoints[5] = fig(kConfirm);
+    out.keypoints.insert_or_assign(5, fig(kConfirm));
     out.owner_id = 5;
     out.owner_validity = tc::Validity::Fresh;
     module->update(frame, {}, out);
@@ -1298,7 +1298,7 @@ TEST_CASE("The gesture_arm module reads keypoints and the owner from earlier mod
   tc::Frame frame;
   frame.timestamp_s = 0.0;
   tc::PerceptionOutput out;
-  out.keypoints[5] = fig(kConfirm);
+  out.keypoints.insert_or_assign(5, fig(kConfirm));
   out.owner_id = 5;
   module->update(frame, {}, out);
   REQUIRE(out.intents.empty());
@@ -1445,7 +1445,7 @@ std::vector<tc::Intent> run_samples(const std::vector<synthpose::Sample>& sample
   for (const auto& s : samples)
   {
     tc::PerceptionOutput out;
-    out.keypoints[id] = s.keypoints;
+    out.keypoints.insert_or_assign(id, s.keypoints);
     out.owner_id = owner;
     out.owner_validity = owner ? tc::Validity::Fresh : tc::Validity::Unavailable;
     machine.update(s.t_s, out);

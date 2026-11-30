@@ -89,7 +89,8 @@ void require_same(const tc::Keypoints& a, const tc::Keypoints& b)
 std::string good_line(uint64_t index, int id = 1)
 {
   tc::PerceptionOutput out;
-  out.keypoints[id] = distinct_keypoints(100.0f + static_cast<float>(index), tc::Validity::Fresh);
+  out.keypoints.insert_or_assign(id,
+                                 distinct_keypoints(100.0f + static_cast<float>(index), tc::Validity::Fresh));
   return tc::perception_json_line(index, out);
 }
 
@@ -108,8 +109,8 @@ TEST_CASE("A perception log written by perception_json_line is replayed frame fo
 
   // Frames 0, 1 and 3 have lines; frame 2 does not
   tc::PerceptionOutput f0;
-  f0.keypoints[4] = distinct_keypoints(10.0f, tc::Validity::Fresh);
-  f0.keypoints[9] = distinct_keypoints(300.5f, tc::Validity::Predicted);
+  f0.keypoints.insert_or_assign(4, distinct_keypoints(10.0f, tc::Validity::Fresh));
+  f0.keypoints.insert_or_assign(9, distinct_keypoints(300.5f, tc::Validity::Predicted));
   f0.owner_id = 4;
   f0.owner_validity = tc::Validity::Predicted;
   f0.count = tc::PeopleCount{1, 2, tc::Validity::Fresh}; // not replayed: other modules own it
@@ -118,10 +119,10 @@ TEST_CASE("A perception log written by perception_json_line is replayed frame fo
   f0.intents.push_back(recorded_intent); // not replayed either
 
   tc::PerceptionOutput f1;
-  f1.keypoints[4] = distinct_keypoints(11.0f, tc::Validity::Stale);
+  f1.keypoints.insert_or_assign(4, distinct_keypoints(11.0f, tc::Validity::Stale));
 
   tc::PerceptionOutput f3;
-  f3.keypoints[2] = distinct_keypoints(0.1f, tc::Validity::Fresh);
+  f3.keypoints.insert_or_assign(2, distinct_keypoints(0.1f, tc::Validity::Fresh));
   f3.owner_id = 2;
   f3.owner_validity = tc::Validity::Fresh;
 
@@ -242,7 +243,7 @@ TEST_CASE("A gesture sequence replayed from a log gives the intents the live seq
     for (const auto& s : samples)
     {
       tc::PerceptionOutput out;
-      out.keypoints[1] = s.keypoints;
+      out.keypoints.insert_or_assign(1, s.keypoints);
       if (with_owner)
       {
         out.owner_id = 1;
@@ -292,7 +293,7 @@ TEST_CASE("A gesture sequence replayed from a log gives the intents the live seq
     for (const auto& s : samples)
     {
       tc::PerceptionOutput out;
-      out.keypoints[1] = s.keypoints;
+      out.keypoints.insert_or_assign(1, s.keypoints);
       out.owner_id = 1;
       out.owner_validity = tc::Validity::Fresh;
       direct.update(s.t_s, out);
@@ -405,7 +406,7 @@ TEST_CASE("A malformed log is refused with the file and the line", "[replay][fai
   SECTION("a real NaN in a recorded keypoint is refused when replayed")
   {
     tc::PerceptionOutput out;
-    out.keypoints[1] = distinct_keypoints(1.0f, tc::Validity::Fresh);
+    out.keypoints.insert_or_assign(1, distinct_keypoints(1.0f, tc::Validity::Fresh));
     out.keypoints[1].points[9].x = std::numeric_limits<float>::quiet_NaN();
     const std::string path = write_lines(dir, "nan.jsonl", {tc::perception_json_line(0, out)});
     REQUIRE_THROWS_WITH(tc::Perception(config_for(path, false), false), ContainsSubstring("keypoint"));

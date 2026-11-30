@@ -188,7 +188,7 @@ TEST_CASE("The perception log holds results per frame and no image data", "[perc
   tc::Keypoints kp;
   kp.validity = tc::Validity::Fresh;
   kp.points[9] = cv::Point3f(120.5f, 80.0f, 0.9f); // left wrist
-  out.keypoints[4] = kp;
+  out.keypoints.insert_or_assign(4, kp);
   out.owner_id = 4;
   out.owner_validity = tc::Validity::Predicted;
   out.count = tc::PeopleCount{2, 3, tc::Validity::Fresh};
