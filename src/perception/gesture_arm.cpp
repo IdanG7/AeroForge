@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -111,40 +112,14 @@ std::optional<Scene> read_scene(const Keypoints& kp, const PoseParams& params)
   s.head[0] = read_point(kp, kNose, min_conf);
   s.head[1] = read_point(kp, kLeftEye, min_conf);
   s.head[2] = read_point(kp, kRightEye, min_conf);
-  if (!s.left.shoulder.ok || !s.right.shoulder.ok)
+  const auto frame = body_frame(kp, params);
+  if (!frame)
   {
     return std::nullopt;
   }
-
-  const double dx = s.left.shoulder.x - s.right.shoulder.x;
-  const double dy = s.left.shoulder.y - s.right.shoulder.y;
-  const double shoulder_width = std::hypot(dx, dy);
-
-  // The hips say how wide the shoulders should look; much narrower means a turned person
-  const Pt left_hip = read_point(kp, kLeftHip, min_conf);
-  const Pt right_hip = read_point(kp, kRightHip, min_conf);
-  bool turned = false;
-  s.scale = shoulder_width;
-  if (left_hip.ok && right_hip.ok)
-  {
-    const double torso =
-        std::hypot((left_hip.x + right_hip.x - s.left.shoulder.x - s.right.shoulder.x) / 2.0,
-                   (left_hip.y + right_hip.y - s.left.shoulder.y - s.right.shoulder.y) / 2.0);
-    const double expected = params.hip_to_shoulder_span * torso;
-    if (shoulder_width < params.turned_fraction * expected)
-    {
-      turned = true;
-      s.scale = expected;
-    }
-  }
-  if (!(s.scale >= params.min_shoulder_px))
-  {
-    return std::nullopt;
-  }
-
-  // "Outward" needs the shoulders to be clearly apart sideways
-  s.outward_known = !turned && std::fabs(dx) >= 0.5 * s.scale;
-  s.left_outward = dx >= 0.0 ? 1.0 : -1.0;
+  s.scale = frame->scale;
+  s.outward_known = frame->outward_known;
+  s.left_outward = frame->left_outward;
   return s;
 }
 
@@ -286,7 +261,73 @@ bool recall_judgeable(const Keypoints& kp, const PoseParams& params)
   return scene && scene->left.wrist.ok && scene->right.wrist.ok;
 }
 
+// Whether the arms can be judged at all for confirm and point: fresh keypoints, all six arm
+// points seen and the person facing the camera or away from it, so that "outward" is known
+bool arms_judgeable(const Keypoints& kp, const PoseParams& params)
+{
+  if (kp.validity != Validity::Fresh)
+  {
+    return false;
+  }
+  const auto frame = body_frame(kp, params);
+  if (!frame || !frame->outward_known)
+  {
+    return false;
+  }
+  for (size_t index : {kLeftShoulder, kRightShoulder, kLeftElbow, kRightElbow, kLeftWrist, kRightWrist})
+  {
+    if (!read_point(kp, index, params.min_keypoint_confidence).ok)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 } // namespace
+
+std::optional<BodyFrame> body_frame(const Keypoints& kp, const PoseParams& params)
+{
+  const float min_conf = params.min_keypoint_confidence;
+  const Pt left_shoulder = read_point(kp, kLeftShoulder, min_conf);
+  const Pt right_shoulder = read_point(kp, kRightShoulder, min_conf);
+  if (!left_shoulder.ok || !right_shoulder.ok)
+  {
+    return std::nullopt;
+  }
+
+  const double dx = left_shoulder.x - right_shoulder.x;
+  const double dy = left_shoulder.y - right_shoulder.y;
+  const double shoulder_width = std::hypot(dx, dy);
+
+  // The hips say how wide the shoulders should look; much narrower means a turned person
+  const Pt left_hip = read_point(kp, kLeftHip, min_conf);
+  const Pt right_hip = read_point(kp, kRightHip, min_conf);
+  bool turned = false;
+  BodyFrame frame;
+  frame.scale = shoulder_width;
+  if (left_hip.ok && right_hip.ok)
+  {
+    const double torso = std::hypot((left_hip.x + right_hip.x - left_shoulder.x - right_shoulder.x) / 2.0,
+                                    (left_hip.y + right_hip.y - left_shoulder.y - right_shoulder.y) / 2.0);
+    const double expected = params.hip_to_shoulder_span * torso;
+    if (shoulder_width < params.turned_fraction * expected)
+    {
+      turned = true;
+      frame.scale = expected;
+    }
+  }
+  if (!(frame.scale >= params.min_shoulder_px))
+  {
+    return std::nullopt;
+  }
+
+  // "Outward" needs the shoulders to be clearly apart sideways
+  frame.outward_known = !turned && std::fabs(dx) >= 0.5 * frame.scale;
+  frame.left_outward = dx >= 0.0 ? 1.0 : -1.0;
+  frame.right_outward = -frame.left_outward;
+  return frame;
+}
 
 const char* to_string(Pose pose)
 {
@@ -412,10 +453,32 @@ void validate(const GestureParams& p)
                              ") must not be longer than 'hold_s' (" + std::to_string(p.hold_s) +
                              "): a recall is the quickest gesture");
   }
-  const float c = p.pose.min_keypoint_confidence;
-  if (!std::isfinite(c) || c < 0.0f || c > 1.0f)
+  if (p.max_missing_frames < 0 || p.max_missing_frames > 5)
   {
-    throw std::runtime_error("parameter 'min_keypoint_confidence' must be between 0 and 1, got " +
+    throw std::runtime_error("parameter 'max_missing_frames' must be a whole number from 0 to 5, got " +
+                             std::to_string(p.max_missing_frames));
+  }
+  // The grace and the gap bridge a hold, so they must be well short of the hold itself
+  if (p.owner_fresh_grace_s > 0.5 * p.hold_s)
+  {
+    throw std::runtime_error("parameter 'owner_fresh_grace_s' (" + std::to_string(p.owner_fresh_grace_s) +
+                             ") must be at most half of 'hold_s' (" + std::to_string(p.hold_s) + ")");
+  }
+  if (p.max_gap_s >= p.recall_hold_s)
+  {
+    throw std::runtime_error("parameter 'max_gap_s' (" + std::to_string(p.max_gap_s) +
+                             ") must be shorter than 'recall_hold_s' (" + std::to_string(p.recall_hold_s) +
+                             ")");
+  }
+  if (p.max_not_in_pose_frames < 0 || !(p.min_pose_share >= 0.0 && p.min_pose_share <= 1.0))
+  {
+    throw std::runtime_error("parameters 'max_not_in_pose_frames' and 'min_pose_share' are out of range");
+  }
+  const float c = p.pose.min_keypoint_confidence;
+  // 0 would accept every keypoint, however unsure
+  if (!std::isfinite(c) || !(c > 0.0f) || c > 1.0f)
+  {
+    throw std::runtime_error("parameter 'min_keypoint_confidence' must be more than 0 and at most 1, got " +
                              std::to_string(static_cast<double>(c)));
   }
 }
@@ -437,6 +500,11 @@ struct Person
   int confidence_frames{0};
   double bearing_sin{0.0};
   double bearing_cos{0.0};
+  // Confirm and point: the frames since the hold began on which the arms were judged, how many
+  // of them showed the pose, and the run of judged frames in a row that did not
+  int judged_frames{0};
+  int pose_frames{0};
+  int not_in_pose_run{0};
 
   // After an intent
   std::optional<Pose> fired;
@@ -451,10 +519,46 @@ struct Person
   // The last frame on which owner_id was this track with owner_validity Fresh, kept only
   // while owner_id has stayed on this track on every frame since
   std::optional<double> owner_fresh_s;
-  bool owner_ok{false}; // this frame: may confirm and point
+  std::optional<uint64_t> owner_fresh_frame; // the frame count at that time
+  bool owner_ok{false};                      // this frame: may continue a confirm or point hold
 
   std::optional<double> confirm_s; // when this person's confirm was issued, until used or expired
 };
+
+} // namespace
+
+namespace
+{
+
+constexpr size_t kIntervalWindow = 15;   // frame intervals the median is taken over
+constexpr size_t kMinIntervals = 3;      // fewer than this: the frame rate is not known yet
+constexpr double kMaxOwnerGraceS = 0.99; // the scaled owner grace stays strictly below 1 s
+// The frame-rate-aware rules do not apply at 30 fps and faster, apply in full at 20 fps and
+// slower, and rise linearly in the frame interval in between (no jump at either end)
+constexpr double kUnscaledIntervalS = 1.0 / 30.0;
+constexpr double kFullyScaledIntervalS = 1.0 / 20.0;
+constexpr double kMaxGapS = 1.5;       // no gap is ever longer than this
+constexpr double kMinConfirmFps = 3.0; // below this rate confirm and point are not issued
+constexpr double kRecallGapPercentile = 0.75;
+
+double slow_stream_weight(double median_interval_s)
+{
+  return std::clamp((median_interval_s - kUnscaledIntervalS) / (kFullyScaledIntervalS - kUnscaledIntervalS),
+                    0.0, 1.0);
+}
+
+double median_of(std::vector<double> values)
+{
+  std::sort(values.begin(), values.end());
+  const size_t n = values.size();
+  return n % 2 == 1 ? values[n / 2] : 0.5 * (values[n / 2 - 1] + values[n / 2]);
+}
+
+double percentile_of(std::vector<double> values, double q)
+{
+  std::sort(values.begin(), values.end());
+  return values[static_cast<size_t>(std::ceil(q * static_cast<double>(values.size() - 1)))];
+}
 
 } // namespace
 
@@ -465,7 +569,103 @@ struct GestureStateMachine::Impl
   bool has_time{false};
   double last_time_s{0.0};
 
+  // The frame rate as this machine sees it, for all people: the last frame intervals, and the
+  // times derived from them (see the gap rule in gesture_arm.hpp)
+  std::vector<double> intervals;
+  bool rate_known{false};    // at least kMinIntervals intervals
+  double median_s{0.0};      // the median interval, when known
+  double gap_recall_s{0.0};  // unjudgeable time that does not break a recall hold
+  double gap_hold_s{0.0};    // the same for a confirm or point hold
+  double owner_grace_s{0.0}; // time after the owner's tag was seen that a hold may still go on
+  uint64_t frame_count{0};   // frames seen since the machine was made or reset
+  bool slow_logged{false};   // the log has said that confirm and point are refused
+
+  double gap_for(Pose pose) const { return pose == Pose::Recall ? gap_recall_s : gap_hold_s; }
+
+  // Confirm and point need a known frame rate of at least kMinConfirmFps
+  bool rate_allows_hold_poses() const { return rate_known && median_s <= 1.0 / kMinConfirmFps + kEps; }
+
+  // Said once each time the rate is found too slow while someone shows a confirm or point pose
+  void warn_if_too_slow()
+  {
+    if (!rate_known)
+    {
+      return;
+    }
+    if (rate_allows_hold_poses())
+    {
+      slow_logged = false;
+    }
+    else if (!slow_logged)
+    {
+      slow_logged = true;
+      spdlog::warn("gesture_arm: the frame rate is about {:.1f} frames per second, below {:.0f}: "
+                   "confirm and point are not issued (a recall still is)",
+                   1.0 / median_s, kMinConfirmFps);
+    }
+  }
+
+  void refresh_limits()
+  {
+    gap_recall_s = gap_hold_s = params.max_gap_s;
+    owner_grace_s = params.owner_fresh_grace_s;
+    rate_known = intervals.size() >= kMinIntervals;
+    median_s = 0.0;
+    if (!rate_known)
+    {
+      return; // the frame rate is not known yet
+    }
+    // N lost frames in a row are N + 1 intervals from the last frame that showed the pose to the
+    // next, and N frames without the owner's tag put the last one N intervals after the tag;
+    // half an interval more in each case is room for frame times that are not even
+    median_s = median_of(intervals);
+    const double missing = static_cast<double>(params.max_missing_frames);
+    const auto gap_at = [&](double interval_s)
+    {
+      const double widened =
+          params.max_gap_s +
+          slow_stream_weight(interval_s) * std::max(0.0, (missing + 1.5) * interval_s - params.max_gap_s);
+      return std::max(params.max_gap_s, std::min(widened, kMaxGapS));
+    };
+    gap_hold_s = gap_at(median_s);
+    // a recall errs toward firing: the slow intervals count, and consecutive frames always continue a hold
+    const double upper_s = percentile_of(intervals, kRecallGapPercentile);
+    gap_recall_s = std::max(gap_at(upper_s), 1.5 * upper_s);
+    const double weight = slow_stream_weight(median_s);
+    owner_grace_s += weight * std::max(0.0, std::min((missing + 0.5) * median_s, kMaxOwnerGraceS) -
+                                                params.owner_fresh_grace_s);
+    // for confirm and point both stay below the hold time less one frame: they cannot make a hold
+    const double limit_s = std::max(0.0, params.hold_s - median_s - 2.0 * kEps);
+    gap_hold_s = std::min(gap_hold_s, limit_s);
+    owner_grace_s = std::min(owner_grace_s, limit_s);
+  }
+
+  void note_interval(double interval_s)
+  {
+    if (!std::isfinite(interval_s) || !(interval_s > 0.0))
+    {
+      return;
+    }
+    intervals.push_back(interval_s);
+    if (intervals.size() > kIntervalWindow)
+    {
+      intervals.erase(intervals.begin());
+    }
+    refresh_limits();
+  }
+
+  // A clock step back or a time that is not finite: every hold and waiting confirm goes, the
+  // frame rate estimate stays (reset() drops it)
   void clear() { people.clear(); }
+
+  void forget_everything()
+  {
+    people.clear();
+    intervals.clear();
+    frame_count = 0;
+    slow_logged = false;
+    refresh_limits();
+  }
 
   void start_hold(Person& p, Pose pose, double t)
   {
@@ -475,9 +675,13 @@ struct GestureStateMachine::Impl
     p.confidence_frames = 0;
     p.bearing_sin = 0.0;
     p.bearing_cos = 0.0;
+    p.judged_frames = 0;
+    p.pose_frames = 0;
+    p.not_in_pose_run = 0;
   }
 
-  void see(Person& p, const std::optional<Pose>& pose, const Keypoints* kp, double t)
+  // `judged`: the arms were seen well enough to say whether they are in a pose (see arms_judgeable)
+  void see(Person& p, const std::optional<Pose>& pose, const Keypoints* kp, bool judged, double t)
   {
     if (p.needs_release)
     {
@@ -500,18 +704,34 @@ struct GestureStateMachine::Impl
 
     if (!pose || kp == nullptr)
     {
-      if (p.held && t - p.last_pose_s > params.max_gap_s + kEps)
+      if (p.held)
       {
-        p.held.reset();
+        // Confirm and point: arms that are seen and not in the pose are not "lost", they are down
+        if (judged && *p.held != Pose::Recall)
+        {
+          ++p.judged_frames;
+          if (++p.not_in_pose_run > params.max_not_in_pose_frames)
+          {
+            p.held.reset();
+            return;
+          }
+        }
+        if (t - p.last_pose_s > gap_for(*p.held) + kEps)
+        {
+          p.held.reset();
+        }
       }
       return;
     }
 
-    const bool continuing = p.held == pose && t - p.last_pose_s <= params.max_gap_s + kEps;
+    const bool continuing = p.held == pose && t - p.last_pose_s <= gap_for(*pose) + kEps;
     if (!continuing)
     {
       start_hold(p, *pose, t);
     }
+    p.not_in_pose_run = 0;
+    ++p.judged_frames;
+    ++p.pose_frames;
     p.last_pose_s = t;
     p.confidence_sum += static_cast<double>(arm_confidence(*kp));
     ++p.confidence_frames;
@@ -563,8 +783,13 @@ struct GestureStateMachine::Impl
       return;
     }
     const double frame_s = has_time ? t - last_time_s : 0.0;
+    if (has_time)
+    {
+      note_interval(frame_s);
+    }
     last_time_s = t;
     has_time = true;
+    ++frame_count;
 
     // Who is here
     for (const auto& [id, kp] : out.keypoints)
@@ -596,15 +821,16 @@ struct GestureStateMachine::Impl
         if (out.owner_validity == Validity::Fresh)
         {
           person.owner_fresh_s = t;
+          person.owner_fresh_frame = frame_count;
         }
       }
       else
       {
         person.owner_fresh_s.reset();
+        person.owner_fresh_frame.reset();
       }
-      person.owner_ok =
-          !params.require_owner ||
-          (person.owner_fresh_s && t - *person.owner_fresh_s <= params.owner_fresh_grace_s + kEps);
+      person.owner_ok = !params.require_owner ||
+                        (person.owner_fresh_s && t - *person.owner_fresh_s <= owner_grace_s + kEps);
       if (!person.owner_ok)
       {
         person.confirm_s.reset(); // a later point needs a new confirm
@@ -615,10 +841,15 @@ struct GestureStateMachine::Impl
       std::optional<Pose> pose;
       if (kp != nullptr && kp->validity == Validity::Fresh)
       {
-        const bool recent = person.held && t - person.last_pose_s <= params.max_gap_s + kEps;
+        const bool recent = person.held && t - person.last_pose_s <= gap_for(*person.held) + kEps;
         pose = classify_pose(*kp, params.pose, recent ? person.held : std::nullopt);
       }
-      see(person, pose, pose ? kp : nullptr, t);
+      const bool judged = kp != nullptr && arms_judgeable(*kp, params.pose);
+      if (pose && *pose != Pose::Recall)
+      {
+        warn_if_too_slow();
+      }
+      see(person, pose, pose ? kp : nullptr, judged, t);
       if (!person.owner_ok && person.held && *person.held != Pose::Recall)
       {
         person.held.reset(); // broken, not paused
@@ -694,6 +925,23 @@ struct GestureStateMachine::Impl
         {
           continue;
         }
+        // The tag must have been seen on this track on this frame or the one before: the grace
+        // lets a hold go on, it never completes one for someone the tag was not seen on
+        if (params.require_owner &&
+            !(person.owner_fresh_frame && frame_count - *person.owner_fresh_frame <= 1))
+        {
+          continue;
+        }
+        // The pose must have been shown on enough of the frames on which the arms could be judged
+        if (static_cast<double>(person.pose_frames) + kEps <
+            params.min_pose_share * static_cast<double>(person.judged_frames))
+        {
+          continue;
+        }
+        if (!rate_allows_hold_poses())
+        {
+          continue; // too slow, or not yet known: see warn_if_too_slow
+        }
       }
       any_recall = any_recall || pose == Pose::Recall;
       ready.push_back({id, &person, pose});
@@ -741,6 +989,7 @@ GestureStateMachine::GestureStateMachine(const GestureParams& params) : impl_(st
 {
   validate(params);
   impl_->params = params;
+  impl_->refresh_limits();
 }
 
 GestureStateMachine::~GestureStateMachine() = default;
@@ -752,7 +1001,7 @@ void GestureStateMachine::update(double timestamp_s, PerceptionOutput& out)
 
 void GestureStateMachine::reset()
 {
-  impl_->clear();
+  impl_->forget_everything();
   impl_->has_time = false;
 }
 
@@ -773,9 +1022,15 @@ namespace
 
 GestureParams read_params(const ModuleConfig& config)
 {
-  static const std::set<std::string> kKnown = {
-      "hold_s",        "recall_hold_s",       "confirm_timeout_s", "refractory_s", "min_keypoint_confidence",
-      "require_owner", "owner_fresh_grace_s", "recall_release_s"};
+  static const std::set<std::string> kKnown = {"hold_s",
+                                               "recall_hold_s",
+                                               "confirm_timeout_s",
+                                               "refractory_s",
+                                               "min_keypoint_confidence",
+                                               "require_owner",
+                                               "owner_fresh_grace_s",
+                                               "recall_release_s",
+                                               "max_missing_frames"};
   for (const auto& entry : config.params)
   {
     if (kKnown.count(entry.first) == 0)
@@ -783,7 +1038,7 @@ GestureParams read_params(const ModuleConfig& config)
       throw std::runtime_error("unknown parameter '" + entry.first +
                                "' (known: hold_s, recall_hold_s, confirm_timeout_s, refractory_s, "
                                "min_keypoint_confidence, require_owner, owner_fresh_grace_s, "
-                               "recall_release_s)");
+                               "recall_release_s, max_missing_frames)");
     }
   }
 
@@ -801,11 +1056,21 @@ GestureParams read_params(const ModuleConfig& config)
   number("refractory_s", p.refractory_s);
   number("owner_fresh_grace_s", p.owner_fresh_grace_s);
   number("recall_release_s", p.recall_release_s);
+  if (const auto missing = get_number(config.params, "max_missing_frames"))
+  {
+    // checked before the conversion: a value outside the range of int must not reach the cast
+    if (!std::isfinite(*missing) || *missing != std::floor(*missing) || *missing < 0.0 || *missing > 5.0)
+    {
+      throw std::runtime_error("parameter 'max_missing_frames' must be a whole number from 0 to 5, got " +
+                               std::to_string(*missing));
+    }
+    p.max_missing_frames = static_cast<int>(*missing);
+  }
   double min_confidence = static_cast<double>(p.pose.min_keypoint_confidence);
   number("min_keypoint_confidence", min_confidence);
-  if (!std::isfinite(min_confidence) || min_confidence < 0.0 || min_confidence > 1.0)
+  if (!std::isfinite(min_confidence) || !(min_confidence > 0.0) || min_confidence > 1.0)
   {
-    throw std::runtime_error("parameter 'min_keypoint_confidence' must be between 0 and 1");
+    throw std::runtime_error("parameter 'min_keypoint_confidence' must be more than 0 and at most 1");
   }
   p.pose.min_keypoint_confidence = static_cast<float>(min_confidence);
 

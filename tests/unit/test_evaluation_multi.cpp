@@ -485,6 +485,53 @@ struct FalseIntent
   int track_id;
 };
 
+TEST_CASE(
+    "Until taught gestures are scored, a taught intent counts as nothing and a taught window is refused",
+    "[evaluation][gestures]")
+{
+  SECTION("a taught intent is not a false trigger of any fixed kind and does not detect a recall window")
+  {
+    tc::GestureWindow window;
+    window.start = 10;
+    window.end = 40;
+    window.kind = tc::IntentKind::Recall;
+    tc::GestureEvaluator eval({window}, 30.0);
+    for (uint64_t f = 0; f < 100; ++f)
+    {
+      std::vector<tc::Intent> now;
+      if (f == 20 || f == 80) // one inside the recall window, one outside every window
+      {
+        tc::Intent taught = intent(tc::IntentKind::Taught, 1);
+        taught.name = "wing_up_left";
+        now.push_back(taught);
+      }
+      eval.add(f, now);
+    }
+    const tc::GestureScore s = eval.score();
+    REQUIRE(s.false_triggers == 0);
+    REQUIRE(s.false_recall == 0);
+    REQUIRE(s.false_confirm == 0);
+    REQUIRE(s.false_point == 0);
+    REQUIRE(s.metrics().at("recall_recall") == 0.0); // the window was not detected
+  }
+
+  SECTION("a ground-truth file with a taught window does not load")
+  {
+    const std::string path =
+        write_temp("gest_taught.jsonl", "{\"start\":1,\"end\":9,\"gesture\":\"taught\",\"name\":\"x\"}\n");
+    REQUIRE_THROWS_WITH(tc::load_gesture_truth(path), ContainsSubstring("unknown gesture 'taught'"));
+  }
+
+  SECTION("no gate metric is offered for taught gestures")
+  {
+    for (const std::string& name : tc::GestureScore::metric_names())
+    {
+      INFO(name);
+      REQUIRE(name.find("taught") == std::string::npos);
+    }
+  }
+}
+
 // No windows at all, so every intent is false. 30 fps, 400 frames.
 tc::GestureScore run_false(const std::vector<FalseIntent>& issued)
 {
@@ -858,7 +905,7 @@ TEST_CASE("Gesture names match the intent names", "[evaluation_multi]")
   // to_string does not know, so a kind added to the enum (values stay consecutive) and to
   // to_string is checked here without editing this test. Still extend kExpectedKinds when a
   // kind is added: it pins how many kinds there are, and fails if one is dropped or skipped.
-  constexpr int kExpectedKinds = 4;
+  constexpr int kExpectedKinds = 5;
   int checked = 0;
   for (int value = 0; value < 64; ++value)
   {
@@ -868,6 +915,14 @@ TEST_CASE("Gesture names match the intent names", "[evaluation_multi]")
       break;
     }
     INFO("IntentKind value " << value << " (" << tc::to_string(kind) << ")");
+    if (kind == tc::IntentKind::Taught)
+    {
+      // Not scored until B9.5: no name in the table, so a "taught" window cannot be loaded
+      REQUIRE(std::string(tc::gesture_name(kind)) == "unknown");
+      REQUIRE_FALSE(tc::gesture_from_name("taught").has_value());
+      ++checked;
+      continue;
+    }
     REQUIRE(std::string(tc::gesture_name(kind)) == tc::to_string(kind));
     REQUIRE(tc::gesture_from_name(tc::to_string(kind)) == std::optional<tc::IntentKind>(kind));
     ++checked;

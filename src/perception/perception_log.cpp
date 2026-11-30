@@ -48,6 +48,14 @@ std::string perception_json_line(uint64_t frame_index, const PerceptionOutput& o
     {
       i["bearing_deg"] = *intent.bearing_deg;
     }
+    if (intent.kind == IntentKind::Taught)
+    {
+      i["name"] = intent.name;
+      if (intent.match_distance)
+      {
+        i["distance"] = *intent.match_distance;
+      }
+    }
     intents.push_back(std::move(i));
   }
   j["intents"] = std::move(intents);

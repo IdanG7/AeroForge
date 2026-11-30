@@ -230,12 +230,30 @@ PipelineOutput Pipeline::step(const Frame& frame, const Telemetry& telemetry, bo
   }
 
   double dt = 0.0;
-  if (impl_->have_last_frame)
+  const bool had_last_frame = impl_->have_last_frame;
+  if (had_last_frame)
   {
     dt = frame.timestamp_s - impl_->last_frame_time_s;
   }
-  impl_->last_frame_time_s = frame.timestamp_s;
-  impl_->have_last_frame = true;
+  // A timestamp that is not a number is not remembered: the next good frame is then measured
+  // from the last good one, instead of being a second bad step
+  if (std::isfinite(frame.timestamp_s))
+  {
+    impl_->last_frame_time_s = frame.timestamp_s;
+    impl_->have_last_frame = true;
+  }
+
+  const bool dt_usable = std::isfinite(dt) && dt > 0.0 && dt < 1.0;
+  const bool tracker_takes_any_dt = impl_->tracker && impl_->tracker->accepts_unusable_dt();
+  // A repeated timestamp (dt of exactly 0) is not a gap: the tracker runs on it with no time
+  // passed. Resetting there would mean a source that repeats timestamps never keeps a track.
+  if (tracker_takes_any_dt && had_last_frame && !dt_usable && dt != 0.0)
+  {
+    // A gap, or a clock that went back: the tracks' motion is stale. Start over and look for
+    // people on this frame, so that the tracker has something to start from.
+    impl_->tracker->reset();
+    impl_->frames_until_detect = 0;
+  }
 
   out.detector_ran = impl_->frames_until_detect == 0;
   impl_->frames_until_detect = out.detector_ran ? impl_->detect_every - 1 : impl_->frames_until_detect - 1;
@@ -247,10 +265,13 @@ PipelineOutput Pipeline::step(const Frame& frame, const Telemetry& telemetry, bo
 
   {
     ScopedTimer t(out.timings.track_ms);
-    if (impl_->tracker && std::isfinite(dt) && dt > 0.0 && dt < 1.0)
+    if (impl_->tracker && (dt_usable || tracker_takes_any_dt))
     {
-      out.tracked =
-          out.detector_ran ? impl_->tracker->update(dt, out.detections) : impl_->tracker->advance(dt);
+      // No usable step means the first frame, a repeated timestamp or the frame after a
+      // reset: nothing to move
+      const double track_dt = dt_usable ? dt : 0.0;
+      out.tracked = out.detector_ran ? impl_->tracker->update(track_dt, out.detections)
+                                     : impl_->tracker->advance(track_dt);
     }
     else
     {

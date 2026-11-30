@@ -350,13 +350,17 @@ bool RecordingWriter::open(const std::string& dir, const RecordingMeta& meta)
     return false;
   }
 
-  const json meta_json = {{"format", kRecordingFormat},
-                          {"tiercel_version", meta.tiercel_version},
-                          {"source", redact_url_credentials(meta.source)},
-                          {"width", meta.width},
-                          {"height", meta.height},
-                          {"fps", meta.fps},
-                          {"config", redact_url_credentials(meta.config_text)}};
+  json meta_json = {{"format", kRecordingFormat},
+                    {"tiercel_version", meta.tiercel_version},
+                    {"source", redact_url_credentials(meta.source)},
+                    {"width", meta.width},
+                    {"height", meta.height},
+                    {"fps", meta.fps},
+                    {"config", redact_url_credentials(meta.config_text)}};
+  if (meta.people_consent)
+  {
+    meta_json["people_consent"] = true;
+  }
 
   impl_->dir = dir;
   impl_->size = cv::Size(meta.width, meta.height);
@@ -532,6 +536,14 @@ Recording load_recording(const std::string& dir)
       throw std::runtime_error("frame size or rate is out of range");
     }
     rec.meta.config_text = m.value("config", "");
+    if (const auto it = m.find("people_consent"); it != m.end())
+    {
+      if (!it->is_boolean())
+      {
+        throw std::runtime_error("people_consent must be true or false");
+      }
+      rec.meta.people_consent = it->get<bool>();
+    }
   }
   catch (const std::exception& e)
   {

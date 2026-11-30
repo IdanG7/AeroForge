@@ -283,6 +283,29 @@ TEST_CASE("detect_every runs the detector on one frame in N and needs a tracker"
     REQUIRE(pipeline.step(frame, tc::Telemetry{}, false).detector_ran);
   }
 
+  SECTION("again on the first frame after a gap or a timestamp that does not increase")
+  {
+    // 1.01 s after the last frame: a gap is 1 s or more, and exactly 1 s would hang on rounding
+    for (const double next_s : {2.0 + 4.0 / 30.0, 1.01 + 4.0 / 30.0, 1.0 / 30.0})
+    {
+      INFO("next frame at " << next_s << " s");
+      tc::Pipeline pipeline(pipeline_config({{"detect_every", 3}}, true));
+      tc::Frame frame = frame_of(cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(128)));
+      std::string ran;
+      for (int i = 0; i < 5; ++i)
+      {
+        frame.timestamp_s = i / 30.0;
+        ran += pipeline.step(frame, tc::Telemetry{}, false).detector_ran ? 'D' : '-';
+      }
+      REQUIRE(ran == "D--D-"); // on its own cadence the next frame would not be a detection frame
+      frame.timestamp_s = next_s;
+      REQUIRE(pipeline.step(frame, tc::Telemetry{}, false).detector_ran);
+      // and the cadence counts from there
+      frame.timestamp_s = next_s + 1.0 / 30.0;
+      REQUIRE_FALSE(pipeline.step(frame, tc::Telemetry{}, false).detector_ran);
+    }
+  }
+
   SECTION("the default is every frame")
   {
     tc::Pipeline pipeline(pipeline_config({}, false));

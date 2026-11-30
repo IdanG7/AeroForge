@@ -23,7 +23,9 @@
 
 // Stretching (measured on synthetic figures in tests/unit/test_gesture_arm.cpp)
 // - Arms swung up through the T position are level and straight for about 0.3 s per pass.
-//   That is far short of the 1 s confirm hold, so a pass-through cannot confirm or point.
+//   That is far short of the 1 s confirm hold, so a pass-through cannot confirm or point, at
+//   any frame rate: a frame on which the arms are seen and are not in the pose breaks a
+//   confirm or point hold (see "Arms down" below).
 // - Arms that go on up to overhead are, geometrically, a recall: both hands above the head.
 //   On the synthetic stretches (up in 0.9 to 1.6 s, up to 0.3 s overhead, down in 0.9 to
 //   1.6 s) the hands spend 0.8 to 1.5 s in the recall pose, longer than the 0.7 s recall
@@ -89,6 +91,34 @@ struct PoseParams
   double hysteresis_distance{0.1}; // shoulder widths
 };
 
+// What every arm judgement starts from: how big the person is in the image and which way
+// "outward" points for each arm. The classifier uses it, and so can any other module that
+// judges the arms, so that all of them agree on what "outward" means.
+//
+// - scale: the shoulder width in pixels. When the shoulders overlap (the person is turned
+//   sideways) and both hips are confident, the width the hips predict (turned_fraction,
+//   hip_to_shoulder_span) instead.
+// - outward_known: the shoulders are clearly apart sideways (at least half the scale) and the
+//   person is not turned. When false, left_outward and right_outward say nothing and no
+//   judgement that needs "outward" can be made.
+// - left_outward: +1 when the person's left arm goes outward toward +x in the image (a person
+//   facing the camera: the left shoulder is on the image's right), -1 otherwise. right_outward
+//   is the opposite. An arm's outward reach is (wrist.x - shoulder.x) * its outward sign.
+//
+// Nothing when either shoulder is not confident (min_keypoint_confidence), a coordinate is not
+// finite, or the scale is unknown (below min_shoulder_px). The keypoints' validity is NOT
+// looked at here: a caller that must refuse stale keypoints checks `validity` itself, as
+// classify_pose does.
+struct BodyFrame
+{
+  double scale{0.0};
+  bool outward_known{false};
+  double left_outward{1.0};
+  double right_outward{-1.0};
+};
+
+std::optional<BodyFrame> body_frame(const Keypoints& keypoints, const PoseParams& params = {});
+
 // The pose in the keypoints, or nothing. Keypoints whose validity is not Fresh are never
 // classified. `previous` is the pose held on the last frame: it widens that pose's
 // thresholds (hysteresis) and changes nothing else.
@@ -111,14 +141,27 @@ struct GestureParams
   double refractory_s{2.0};      // quiet time for a person after one of their intents
   bool require_owner{true};      // confirm and point only from the owner
   PoseParams pose;
+  // How many frames in a row may be lost (unclassifiable, or without the owner's tag) without
+  // breaking a hold, on a slow stream (20 fps and below; see the gap rule below). Whole number,
+  // 0 to 5.
+  int max_missing_frames{4};
 
   // Not exposed as module parameters:
-  double max_gap_s{0.15};   // unclassifiable time that does not break a hold
+  // Confirm and point only: how many frames in a row on which the arms are seen and judged and
+  // are not in the pose a hold tolerates (keypoint jitter), and the share of the judged frames
+  // since the hold began that must show the pose when it is issued. See "Arms down" below.
+  int max_not_in_pose_frames{1};
+  double min_pose_share{0.8};
+  // Unclassifiable time that does not break a hold. This is the floor, and the whole rule at
+  // 30 fps and faster; slower streams are allowed more, see the gap rule below.
+  double max_gap_s{0.15};
   double release_s{0.3};    // time out of a pose that counts as having released it
   double track_drop_s{1.0}; // a track id unseen for this long loses its state
   // How long after the owner's tag was last seen on a track (owner_validity Fresh) that
   // track may still confirm and point, provided owner_id stayed on it every frame since.
-  // Covers a short tag dropout. Must be below 1 s.
+  // Covers a short tag dropout. Must be below 1 s. This too is a floor, and the whole rule at
+  // 30 fps and faster; slower streams are allowed more, see the owner rule below. It stays below
+  // 1 s at any frame rate.
   double owner_fresh_grace_s{0.3};
   // Classifiable frames out of the recall pose, in seconds, that count as having released
   // it. Frames on which the recall pose cannot be judged do not count.
@@ -133,10 +176,36 @@ void validate(const GestureParams& params);
 //
 // Rules, in the order they are applied on each frame:
 // - Time that is not finite, or not later than the previous frame, resets every hold and
-//   every pending confirm and issues nothing on that frame.
+//   every pending confirm and issues nothing on that frame. The frame rate estimate survives a
+//   clock step back (it is dropped by reset() only).
 // - A person's pose must be held continuously for its hold time. Frames that cannot be
-//   classified for at most max_gap_s (measured from the last frame that showed the pose to
-//   the next one that does) do not break the hold; a different pose does.
+//   judged (a keypoint the pose needs is not seen, or the person is not in the frame) for at
+//   most the allowed gap (measured from the last frame that showed the pose to the next one
+//   that does) do not break the hold; a different pose does.
+// - Arms down (confirm and point only, not recall): a frame on which all six arm keypoints are
+//   seen and the person is not turned sideways, so the arms CAN be judged, and the pose is not
+//   shown, breaks the hold, except for max_not_in_pose_frames of them in a row (keypoint
+//   jitter). When the hold is due, the pose must have been shown on at least min_pose_share of
+//   the judged frames since it began. A recall is not held to this: it errs toward firing.
+// - Gap rule, frame-rate aware. m is the median of the last 15 frame intervals, which the
+//   module measures itself from the timestamps it is given, once for all people (intervals
+//   that are not finite or not positive are ignored; fewer than 3 intervals, at the start and
+//   after the clock jumped or the machine was reset, mean m is unknown and the gap is
+//   max_gap_s). With N = max_missing_frames:
+//       w = clamp((m - 1/30 s) / (1/20 s - 1/30 s), 0, 1)    0 at 30 fps and faster, 1 at 20 fps and slower
+//       gap(m) = max_gap_s + w x max(0, (N + 1.5) x m - max_gap_s), at most 1.5 s
+//   N lost frames in a row take (N + 1) intervals from the last frame that showed the pose to
+//   the next one; the half interval is room for frame times that are not even. At 30 fps and
+//   faster w is 0 and the gap is max_gap_s, exactly as before the rule; between 30 and 20 fps it
+//   rises smoothly; at 20 fps and slower it is (N + 1.5) x m (or max_gap_s if that is more).
+//   Confirm and point use gap(median of the intervals), held below hold_s less one median
+//   interval, so a hold cannot be made of two frames a hold apart. A recall uses gap(75th
+//   percentile of the intervals), so that frames that arrive in bursts do not defeat it, and
+//   never less than 1.5 x that interval, so that consecutive frames always continue a hold.
+//   With the default N = 4 and the median: 0.150 s at 30 fps, 0.178 at 25, 0.275 at 20, 0.367
+//   at 15, 0.550 at 10, 1.100 at 5 fps (0.8 s for confirm and point), 1.5 s at 3.6 fps and
+//   slower. Confirm and point are not issued at all when the median interval is longer than
+//   1/3 s (below 3 fps) or not yet known (fewer than 3 intervals); the log says so once.
 // - After a confirm or point that person issues no confirm or point until the pose has
 //   been released (out of it for release_s) and refractory_s has passed since the last
 //   intent. A different pose may accumulate its hold meanwhile and issue as soon as the
@@ -147,10 +216,20 @@ void validate(const GestureParams& params);
 //   wrists are seen) and then holding it for recall_hold_s again. If a recall and any other
 //   gesture would issue on the same frame only the recall is issued, the other holds
 //   restart, and every pending confirm is cleared.
-// - Owner, when require_owner: a track may confirm and point on a frame only if owner_id is
-//   that track and owner_validity was Fresh on it within owner_fresh_grace_s, with owner_id
-//   on that track on every frame since. A frame where that fails breaks a confirm or point
-//   hold and clears the track's pending confirm; a new confirm is then needed.
+// - Owner, when require_owner: a track may confirm and point only if owner_id is that track
+//   with owner_validity Fresh on the issuing frame or the frame before it. Between the frames
+//   on which the tag is seen the HOLD continues, as long as the owner grace allows, with
+//   owner_id on that track on every frame since; the grace lets a hold continue, never
+//   complete. The grace follows the frame rate like the gap does, with the same w and one
+//   interval less: the check is made on every frame, so N frames without the tag are the last
+//   one N intervals after the tag, and the half interval is the same room:
+//       owner grace = owner_fresh_grace_s
+//                     + w x max(0, min((N + 0.5) x m, 0.99 s) - owner_fresh_grace_s)
+//   held below hold_s less one median interval. So N frames without the tag in a row are
+//   bridged and the next one is not, the same count as the gap, and the grace stays below the
+//   hold. At 30 fps and faster it is owner_fresh_grace_s, even if that is 0. A frame where the
+//   check fails breaks a confirm or point hold and clears the track's pending confirm; a new
+//   confirm is then needed.
 // - Confirm: only from the owner when require_owner.
 // - PointLeft and PointRight: only from the owner when require_owner, and only within
 //   confirm_timeout_s after that same person's confirm; a point uses the confirm up.

@@ -2,6 +2,7 @@
 #include "tiercel/perception.hpp"
 #include "tiercel/pipeline.hpp"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <filesystem>
@@ -117,6 +118,39 @@ TEST_CASE("A module order that cannot work is refused", "[perception][config]")
                         ContainsSubstring("needs an owner"));
   }
 
+  SECTION("taught gestures: the working orders pass")
+  {
+    const std::string taught = "    - type: gesture_taught\n";
+    REQUIRE_NOTHROW(tc::require_perception_order(order(owner + pose + gestures + taught)));
+    REQUIRE_NOTHROW(tc::require_perception_order(order(replay + gestures + taught)));
+    REQUIRE_NOTHROW(tc::require_perception_order(order(replay + owner + gestures + taught)));
+  }
+
+  SECTION("taught gestures go after gesture_arm")
+  {
+    const std::string taught = "    - type: gesture_taught\n";
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(owner + pose + taught)),
+                        ContainsSubstring("gesture_taught") && ContainsSubstring("after gesture_arm"));
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(owner + pose + taught + gestures)),
+                        ContainsSubstring("after gesture_arm"));
+  }
+
+  SECTION("taught gestures need keypoints and an owner before them")
+  {
+    const std::string taught = "    - type: gesture_taught\n";
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(owner + taught)),
+                        ContainsSubstring("gesture_taught") && ContainsSubstring("needs keypoints"));
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(pose + gestures_anyone + taught)),
+                        ContainsSubstring("gesture_taught") && ContainsSubstring("needs an owner"));
+  }
+
+  SECTION("taught gestures may be listed once")
+  {
+    const std::string taught = "    - type: gesture_taught\n";
+    REQUIRE_THROWS_WITH(tc::require_perception_order(order(owner + pose + gestures + taught + taught)),
+                        ContainsSubstring("gesture_taught") && ContainsSubstring("only once"));
+  }
+
   SECTION("the owner lock goes before the pose model")
   {
     REQUIRE_THROWS_WITH(tc::require_perception_order(order(pose + owner + gestures)),
@@ -163,7 +197,17 @@ TEST_CASE("Intents are kept away from control", "[perception][safety]")
         sources.emplace_back(known.type);
       }
     }
-    REQUIRE(sources == std::vector<std::string>{"gesture_arm"});
+    std::sort(sources.begin(), sources.end()); // the table's order is not part of the contract
+    REQUIRE(sources == std::vector<std::string>{"gesture_arm", "gesture_taught"});
+  }
+
+  SECTION("a taught-gesture module beside a controller is refused")
+  {
+    const auto c = config_with("  perception:\n    - type: gesture_taught\n      name: mine\n", kController);
+    REQUIRE_THROWS_WITH(tc::require_intents_isolated(c, true),
+                        ContainsSubstring("mine") && ContainsSubstring("controller"));
+    REQUIRE_NOTHROW(tc::require_intents_isolated(c, false));
+    REQUIRE_THROWS_WITH(tc::Perception(c, true), ContainsSubstring("produces intents"));
   }
 
   SECTION("building the modules runs the check: no caller can skip it")
@@ -237,4 +281,88 @@ TEST_CASE("The perception log holds results per frame and no image data", "[perc
   tc::PerceptionLog again;
   REQUIRE_FALSE(again.open(path));
   REQUIRE_FALSE(again.open(""));
+}
+
+TEST_CASE("Intent kinds have stable names and numbers", "[perception]")
+{
+  REQUIRE(std::string(tc::to_string(tc::IntentKind::Recall)) == "recall");
+  REQUIRE(std::string(tc::to_string(tc::IntentKind::PointRight)) == "point_right");
+  REQUIRE(std::string(tc::to_string(tc::IntentKind::Taught)) == "taught");
+  // Taught is appended: the existing values do not move
+  REQUIRE(static_cast<int>(tc::IntentKind::Recall) == 0);
+  REQUIRE(static_cast<int>(tc::IntentKind::Confirm) == 1);
+  REQUIRE(static_cast<int>(tc::IntentKind::PointLeft) == 2);
+  REQUIRE(static_cast<int>(tc::IntentKind::PointRight) == 3);
+  REQUIRE(static_cast<int>(tc::IntentKind::Taught) == 4);
+  const tc::Intent fresh;
+  REQUIRE(fresh.name.empty());
+  REQUIRE_FALSE(fresh.match_distance.has_value());
+}
+
+TEST_CASE("A taught intent is logged with its name and distance; fixed intents are unchanged",
+          "[perception][recording]")
+{
+  SECTION("a fixed intent's line is byte for byte what it was")
+  {
+    tc::PerceptionOutput out;
+    tc::Intent intent;
+    intent.kind = tc::IntentKind::PointLeft;
+    intent.track_id = 4;
+    intent.timestamp_s = 1.25;
+    intent.confidence = 0.5f;
+    intent.validity = tc::Validity::Fresh;
+    intent.bearing_deg = -90.0;
+    out.intents.push_back(intent);
+    REQUIRE(tc::perception_json_line(7, out) ==
+            "{\"index\":7,\"intents\":[{\"bearing_deg\":-90.0,\"confidence\":0.5,\"id\":4,"
+            "\"kind\":\"point_left\",\"t\":1.25,\"validity\":\"fresh\"}],\"people\":[]}");
+
+    out.intents[0].kind = tc::IntentKind::Recall;
+    out.intents[0].bearing_deg.reset();
+    REQUIRE(tc::perception_json_line(8, out) ==
+            "{\"index\":8,\"intents\":[{\"confidence\":0.5,\"id\":4,"
+            "\"kind\":\"recall\",\"t\":1.25,\"validity\":\"fresh\"}],\"people\":[]}");
+  }
+
+  SECTION("a taught intent carries name and distance")
+  {
+    tc::PerceptionOutput out;
+    tc::Intent intent;
+    intent.kind = tc::IntentKind::Taught;
+    intent.name = "wing_up_left";
+    intent.track_id = 2;
+    intent.timestamp_s = 3.5;
+    intent.confidence = 0.5f;
+    intent.validity = tc::Validity::Fresh;
+    intent.match_distance = 0.75f;
+    out.intents.push_back(intent);
+    REQUIRE(tc::perception_json_line(1, out) ==
+            "{\"index\":1,\"intents\":[{\"confidence\":0.5,\"distance\":0.75,\"id\":2,"
+            "\"kind\":\"taught\",\"name\":\"wing_up_left\",\"t\":3.5,\"validity\":\"fresh\"}],"
+            "\"people\":[]}");
+
+    out.intents[0].match_distance.reset();
+    const std::string without = tc::perception_json_line(1, out);
+    REQUIRE_THAT(without, ContainsSubstring("\"name\":\"wing_up_left\""));
+    REQUIRE(without.find("distance") == std::string::npos);
+  }
+
+  SECTION("a name with quotes, line breaks or control characters stays one escaped line")
+  {
+    // Names are validated when a taught-gesture file is loaded (not built yet). The log writer
+    // must be safe without that: one line per frame, nothing a name can break out of.
+    tc::PerceptionOutput out;
+    tc::Intent intent;
+    intent.kind = tc::IntentKind::Taught;
+    intent.name = std::string("a\"}],\"people\":[{\"id\":9}]}\n{\"index\":99") + '\r' + '\t' + '\\' + '\x01';
+    out.intents.push_back(intent);
+    const std::string line = tc::perception_json_line(1, out);
+    REQUIRE(line.find('\n') == std::string::npos);
+    REQUIRE(line.find('\r') == std::string::npos);
+    REQUIRE(line.find('\x01') == std::string::npos);
+    REQUIRE_THAT(line, ContainsSubstring("\\n{\\\"index\\\":99")); // the break and quotes are escaped
+    REQUIRE(line.rfind("\"people\":[]}") == line.size() - std::string("\"people\":[]}").size());
+    // No unescaped quote lets the name end early: every quote inside it has a backslash before it
+    REQUIRE(line.find("a\"}]") == std::string::npos);
+  }
 }

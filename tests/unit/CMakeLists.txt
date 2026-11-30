@@ -36,6 +36,13 @@ target_include_directories(test_gesture_arm PRIVATE ${CMAKE_SOURCE_DIR}/src)
 tc_add_unit_test(test_keypoint_replay)
 target_include_directories(test_keypoint_replay PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
+# Taught gestures (B9). Each file belongs to one milestone; see plans/stage-b9-taught-gestures.md.
+tc_add_unit_test(test_taught_features)
+tc_add_unit_test(test_taught_teach)
+tc_add_unit_test(test_taught_store)
+tc_add_unit_test(test_gesture_taught)
+target_include_directories(test_gesture_taught PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
 # Person detector. Not added through tc_add_unit_test: its discovered tests need
 # properties. Model and still images are found from the source directory. CI fetches every
 # model before the build (.github/workflows/ci.yml), so there a missing model is a failure,

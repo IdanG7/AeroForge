@@ -182,6 +182,62 @@ TEST_CASE("A recording made before the rename, with aeroforge_version in meta.js
   REQUIRE(rec.frames.size() == 5);
 }
 
+namespace
+{
+
+std::string read_text(const fs::path& path)
+{
+  std::ifstream in(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
+TEST_CASE("The people-consent note in meta.json round-trips", "[recording]")
+{
+  const std::string dir = temp_dir("consent_true");
+  tc::RecordingMeta m = meta();
+  m.people_consent = true;
+  tc::RecordingWriter writer;
+  REQUIRE(writer.open(dir, m));
+  writer.close();
+
+  REQUIRE(read_text(fs::path(dir) / "meta.json").find("\"people_consent\": true") != std::string::npos);
+  REQUIRE(tc::load_recording(dir).meta.people_consent);
+}
+
+TEST_CASE("Without consent the key is not written and the reader says false", "[recording]")
+{
+  const std::string dir = temp_dir("consent_absent");
+  write_recording(dir);
+
+  REQUIRE(read_text(fs::path(dir) / "meta.json").find("people_consent") == std::string::npos);
+  REQUIRE_FALSE(tc::load_recording(dir).meta.people_consent);
+}
+
+TEST_CASE("A people_consent that is not a boolean is rejected", "[recording]")
+{
+  const std::string dir = temp_dir("consent_bad");
+  tc::RecordingMeta m = meta();
+  m.people_consent = true;
+  tc::RecordingWriter writer;
+  REQUIRE(writer.open(dir, m));
+  writer.close();
+
+  const fs::path meta_path = fs::path(dir) / "meta.json";
+  std::string text = read_text(meta_path);
+  const std::string good = "\"people_consent\": true";
+  const size_t at = text.find(good);
+  REQUIRE(at != std::string::npos);
+  text.replace(at, good.size(), "\"people_consent\": \"yes\"");
+  {
+    std::ofstream out(meta_path, std::ios::binary | std::ios::trunc);
+    out << text;
+  }
+
+  REQUIRE_THROWS_WITH(tc::load_recording(dir), ContainsSubstring("people_consent"));
+}
+
 TEST_CASE("Invalid measurements do not make a recording unreadable", "[recording]")
 {
   // JSON cannot hold NaN: it is written as null and must come back as NaN
