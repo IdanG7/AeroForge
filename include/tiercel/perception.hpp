@@ -43,6 +43,7 @@ enum class IntentKind
   Confirm,
   PointLeft,
   PointRight,
+  Taught, // a pose the owner taught (see taught_gestures.hpp); appended last so values above keep
 };
 
 const char* to_string(IntentKind kind);
@@ -54,7 +55,9 @@ struct Intent
   double timestamp_s{0.0};
   float confidence{0.0f};
   Validity validity{Validity::Unavailable};
-  std::optional<double> bearing_deg; // pointing gestures only
+  std::optional<double> bearing_deg;   // pointing gestures only
+  std::string name;                    // Taught only: the name the owner gave the pose; empty otherwise
+  std::optional<float> match_distance; // Taught only: mean distance in tolerance units over the hold
 };
 
 struct PeopleCount
@@ -176,6 +179,10 @@ std::unique_ptr<IPerceptionModule> make_people_count_module(const ModuleConfig& 
 
 // Whole-arm gestures from keypoints (`gesture_arm`).
 std::unique_ptr<IPerceptionModule> make_gesture_arm_module(const ModuleConfig& config);
+
+// The owner's taught arm poses (`gesture_taught`). Not implemented yet (B9.4): throws
+// std::logic_error.
+std::unique_ptr<IPerceptionModule> make_gesture_taught_module(const ModuleConfig& config);
 
 // Keypoints replayed from a perception log instead of a model (`keypoint_replay`).
 std::unique_ptr<IPerceptionModule> make_keypoint_replay_module(const ModuleConfig& config);

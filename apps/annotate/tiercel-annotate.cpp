@@ -1102,6 +1102,8 @@ cv::Scalar color_for_gesture(tc::IntentKind kind)
       return cv::Scalar(255, 160, 0);
     case tc::IntentKind::PointRight:
       return cv::Scalar(255, 0, 200);
+    case tc::IntentKind::Taught:
+      return cv::Scalar(255, 255, 255); // B9.5 labels taught windows
   }
   return cv::Scalar(255, 255, 255);
 }

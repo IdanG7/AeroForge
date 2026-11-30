@@ -1,7 +1,9 @@
+#include "../support/synthetic.hpp"
 #include "../support/synthetic_people.hpp"
 #include "tiercel/assignment.hpp"
 #include "tiercel/config.hpp"
 #include "tiercel/modules.hpp"
+#include "tiercel/pipeline.hpp"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -481,6 +483,190 @@ TEST_CASE("Detections with an empty box are ignored", "[bytetrack]")
   tc::Detection nan_score = walker(0);
   nan_score.score = std::numeric_limits<float>::quiet_NaN();
   REQUIRE(t->update(kDt, {nan_score}).empty());
+}
+
+TEST_CASE("A tracker that was reset starts over on a person who is still there, with a new id", "[bytetrack]")
+{
+  // What the pipeline does after a gap in the frames: reset, then run the tracker on the next
+  // frame as a first frame (a time step of zero)
+  auto t = tc::make_bytetrack_tracker(config());
+  auto person_a = [](int f) { return det(100 + f, 150, 80, 200, 0.9f); };
+  auto person_b = [](int f) { return det(400 + f, 150, 80, 200, 0.9f); };
+
+  int old_a = -1;
+  int old_b = -1;
+  for (int f = 0; f < 10; ++f)
+  {
+    const auto out = t->update(kDt, {person_a(f), person_b(f)});
+    if (out.size() == 2)
+    {
+      old_a = out[0].id;
+      old_b = out[1].id;
+    }
+  }
+  REQUIRE(old_a >= 0);
+  REQUIRE(old_b > old_a);
+
+  t->reset();
+  // Only A is still there. Hits count from this frame, B's track is gone.
+  REQUIRE(t->update(0.0, {person_a(10)}).empty());
+  REQUIRE(t->update(kDt, {person_a(11)}).empty());
+  const auto out = t->update(kDt, {person_a(12)});
+  REQUIRE(out.size() == 1);
+  REQUIRE(out[0].id > old_b);
+  REQUIRE(out[0].validity == tc::Validity::Fresh);
+}
+
+TEST_CASE("A first frame with a time step of zero counts as the first hit", "[bytetrack]")
+{
+  auto t = tc::make_bytetrack_tracker(config());
+  REQUIRE(t->accepts_unusable_dt());
+  // The pipeline runs a tracker on such a frame only when it says so, and the Kalman tracker does not
+  REQUIRE_FALSE(tc::make_kalman_tracker(0.02, 0.2)->accepts_unusable_dt());
+  REQUIRE(t->update(0.0, {walker(0)}).empty());
+  REQUIRE(t->update(kDt, {walker(1)}).empty());
+  const auto out = t->update(kDt, {walker(2)}); // third hit: min_hits = 3
+  REQUIRE(out.size() == 1);
+  REQUIRE(out[0].id >= 0);
+}
+
+namespace
+{
+
+// A green ball the colorball detector finds, tracked by the tracker under test as if it were
+// a person. The detector needs no model file, so the pipeline's handling of time can be
+// tested without one.
+tc::Pipeline make_ball_pipeline(const char* tracker_type)
+{
+  const std::string yaml = std::string(R"(
+pipeline:
+  modules:
+    - name: detector
+      type: colorball
+      params: { hsv_lo: [30, 120, 80], hsv_hi: [90, 255, 255], min_area_px: 200 }
+    - name: tracker
+      type: )") + tracker_type +
+                           "\n";
+  return tc::Pipeline(tc::parse_config(yaml, "test"));
+}
+
+tc::PipelineOutput step_at(tc::Pipeline& pipeline, double timestamp_s, bool ball = true)
+{
+  tc::Frame frame;
+  frame.timestamp_s = timestamp_s;
+  frame.img = ball ? synth::ball_frame(cv::Point(300, 240), 30)
+                   : cv::Mat(synth::kHeight, synth::kWidth, CV_8UC3, cv::Scalar(120, 120, 120));
+  return pipeline.step(frame, tc::Telemetry{}, false);
+}
+
+// Frames at 30 fps from `start_s`; returns the output of the last one
+tc::PipelineOutput run_steady(tc::Pipeline& pipeline, double start_s, int frames)
+{
+  tc::PipelineOutput out;
+  for (int i = 0; i < frames; ++i)
+  {
+    out = step_at(pipeline, start_s + i / 30.0);
+  }
+  return out;
+}
+
+} // namespace
+
+TEST_CASE("In a pipeline bytetrack counts hits from the first frame, not from the second",
+          "[bytetrack][pipeline]")
+{
+  auto pipeline = make_ball_pipeline("bytetrack");
+  // Not the raw detection (it has no track id yet), and the third frame is the third hit
+  REQUIRE(step_at(pipeline, 0.0).tracked.empty());
+  REQUIRE(step_at(pipeline, 1.0 / 30.0).tracked.empty());
+  const auto out = step_at(pipeline, 2.0 / 30.0);
+  REQUIRE(out.tracked.size() == 1);
+  REQUIRE(out.tracked[0].validity == tc::Validity::Fresh);
+}
+
+TEST_CASE("In a pipeline a repeated timestamp is not a gap: the track and its id stay",
+          "[bytetrack][pipeline]")
+{
+  auto pipeline = make_ball_pipeline("bytetrack");
+  const auto before = run_steady(pipeline, 0.0, 10); // the last frame is at 0.3 s
+  REQUIRE(before.tracked.size() == 1);
+  const int id = before.tracked[0].id;
+
+  for (int i = 0; i < 5; ++i) // a source that repeats a timestamp must not lose its tracks
+  {
+    const auto same = step_at(pipeline, 0.3);
+    REQUIRE(same.tracked.size() == 1);
+    REQUIRE(same.tracked[0].id == id);
+  }
+  const auto after = step_at(pipeline, 0.3 + 1.0 / 30.0);
+  REQUIRE(after.tracked.size() == 1);
+  REQUIRE(after.tracked[0].id == id);
+}
+
+TEST_CASE("In a pipeline a gap in the frames starts the bytetrack tracks over", "[bytetrack][pipeline]")
+{
+  struct Gap
+  {
+    const char* what;
+    double next_s; // timestamp of the first frame after the 10 steady ones (the last is at 0.3 s)
+  };
+  const Gap gaps[] = {{"2 s forward", 2.3}, {"1.5 s forward", 1.8}, {"timestamp goes back", 0.0}};
+  // Plain blocks, not SECTIONs: a SECTION inside a loop runs for the first iteration only
+  for (const auto& gap : gaps)
+  {
+    INFO(gap.what);
+    {
+      INFO("a person who is still there gets a new id, after min_hits frames");
+      auto pipeline = make_ball_pipeline("bytetrack");
+      const auto before = run_steady(pipeline, 0.0, 10);
+      REQUIRE(before.tracked.size() == 1);
+      const int old_id = before.tracked[0].id;
+      REQUIRE(old_id >= 0);
+      REQUIRE(step_at(pipeline, gap.next_s).tracked.empty());
+      REQUIRE(step_at(pipeline, gap.next_s + 1.0 / 30.0).tracked.empty());
+      const auto out = step_at(pipeline, gap.next_s + 2.0 / 30.0);
+      REQUIRE(out.tracked.size() == 1);
+      REQUIRE(out.tracked[0].id > old_id);
+      REQUIRE(out.tracked[0].validity == tc::Validity::Fresh);
+    }
+    {
+      INFO("a person who is gone is not carried across the gap by a coasting track");
+      auto pipeline = make_ball_pipeline("bytetrack");
+      REQUIRE(run_steady(pipeline, 0.0, 10).tracked.size() == 1);
+      for (int i = 0; i < 5; ++i)
+      {
+        REQUIRE(step_at(pipeline, gap.next_s + i / 30.0, false).tracked.empty());
+      }
+    }
+  }
+}
+
+TEST_CASE("In a pipeline one frame with a timestamp that is not a number costs one restart, not two",
+          "[bytetrack][pipeline]")
+{
+  auto pipeline = make_ball_pipeline("bytetrack");
+  REQUIRE(run_steady(pipeline, 0.0, 10).tracked.size() == 1); // the last frame is at 0.3 s
+
+  // The bad frame restarts the tracks and counts as their first frame; the two good frames
+  // after it complete min_hits = 3
+  REQUIRE(step_at(pipeline, std::numeric_limits<double>::quiet_NaN()).tracked.empty());
+  REQUIRE(step_at(pipeline, 0.3 + 1.0 / 30.0).tracked.empty());
+  REQUIRE(step_at(pipeline, 0.3 + 2.0 / 30.0).tracked.size() == 1);
+}
+
+TEST_CASE("Trackers other than bytetrack are not run on a frame with an unusable time step", "[pipeline]")
+{
+  auto pipeline = make_ball_pipeline("kalman");
+  const auto first = step_at(pipeline, 0.0);
+  REQUIRE(first.detections.size() == 1);
+  REQUIRE(first.tracked.size() == 1);
+  REQUIRE(first.tracked[0].bbox == first.detections[0].bbox);
+
+  run_steady(pipeline, 1.0 / 30.0, 10);
+  const auto after_gap = step_at(pipeline, 5.0);
+  REQUIRE(after_gap.tracked.size() == 1);
+  REQUIRE(after_gap.tracked[0].bbox == after_gap.detections[0].bbox);
+  REQUIRE(after_gap.tracked[0].id == after_gap.detections[0].id);
 }
 
 namespace

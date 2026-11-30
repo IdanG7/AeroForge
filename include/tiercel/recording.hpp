@@ -44,6 +44,9 @@ struct RecordingMeta
   int height{0};
   double fps{30.0};
   std::string config_text; // the pipeline YAML used for the run, verbatim
+  // The run looked for people and --record-consent was given. Written to meta.json only
+  // when true; a recording without the key reads as false.
+  bool people_consent{false};
 };
 
 // Everything recorded about one frame. `index` counts frames written, from 0; it is the

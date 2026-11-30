@@ -192,6 +192,9 @@ struct GestureNameEntry
   const char* name;
 };
 
+// IntentKind::Taught is not here yet: scoring a taught gesture needs its name (B9.5). Until
+// then a "taught" window in a ground-truth file is an unknown gesture, and a taught intent is
+// counted nowhere.
 constexpr std::array<GestureNameEntry, 4> kGestureNames = {{
     {IntentKind::Recall, "recall"},
     {IntentKind::Confirm, "confirm"},
@@ -856,6 +859,10 @@ void GestureEvaluator::add(uint64_t frame_index, const std::vector<Intent>& inte
       case IntentKind::PointLeft:
       case IntentKind::PointRight:
         ++false_point_;
+        break;
+      case IntentKind::Taught:
+        // Not a fixed gesture: counted by none of the fixed false-trigger measures.
+        // B9.5 adds real scoring of taught intents.
         break;
     }
   }

@@ -56,6 +56,11 @@ struct ITracker : IProcessor
   virtual std::vector<Detection> advance(double dt) { return update(dt, {}); }
   // Forget all track state (new target selected, source restarted).
   virtual void reset() {}
+  // True when the tracker copes with a frame that has no usable time step (the first frame, a
+  // gap of a second or more, a timestamp that does not increase). Pipeline then runs it on
+  // such a frame, after reset() unless it is the first one, instead of passing the raw
+  // detections through. Trackers that do not say so are not called on such a frame.
+  virtual bool accepts_unusable_dt() const { return false; }
 };
 
 // ──────────────────────────────────────────────────────────────────────────

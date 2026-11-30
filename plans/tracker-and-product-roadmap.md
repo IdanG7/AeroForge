@@ -217,6 +217,25 @@ harmless things (report, perch); anything that moves the aircraft away from the 
 voice plus a confirming gesture, and "stop" / recall works by either one alone. Wind and
 distance from the phone are the practical limits and have to be measured.
 
+**Ordinary spoken language (owner's stated end goal, 2026-11-30).** The owner wants to finish
+with an autonomous drone that listens to ordinary human language and follows orders, which is
+more than the small fixed command set above. Nothing for it is designed yet. What it adds, to
+be designed in stage B10 and after:
+- a step that turns a free sentence into one of the known intents with its parameters ("go
+  look behind the shed", "follow me on my left"), or into "not understood". A small language
+  model running offline on the phone or desktop is the candidate; which one, and whether it
+  is fast and reliable enough, is **[unverified]**;
+- the rule that a sentence can only ever select from behaviours that exist and have been
+  tested, with their limits; it never produces motion commands directly;
+- read-back before acting (the attention cues, or speech) and the same confirm rule as above
+  for anything that moves the aircraft away from the owner; recall and stop always work alone;
+- scoring: a set of spoken sentences with the intent each should give, including sentences
+  that must be refused.
+
+It does not change the order of the stages or the safety rules: intents reach nothing in
+stage B, behaviours fly only in simulation in stage C, and commanding a real aircraft stays
+off until the owner decides otherwise (section 8) and the hardware question is settled.
+
 **Hand landing.** Wanted, and the most bird-like behaviour here, so it stays on the list.
 It is also the only feature that deliberately brings spinning propellers to a hand. Conditions
 before it is attempted on a real aircraft: propeller guards fitted; the simpler landings

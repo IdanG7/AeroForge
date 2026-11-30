@@ -143,6 +143,29 @@ if(TIERCEL_BUILD_APPS)
   set_tests_properties(smoke.recording_people_needs_consent PROPERTIES
     FIXTURES_REQUIRED tc_video PASS_REGULAR_EXPRESSION "needs --record-consent" TIMEOUT 60)
 
+  # With the flag, the recording notes the consent in its meta.json
+  set(TC_PEOPLE_RECORDING "${CMAKE_CURRENT_BINARY_DIR}/people_recording_consented")
+  add_test(NAME smoke.recording_people_clean
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${TC_PEOPLE_RECORDING}")
+  set_tests_properties(smoke.recording_people_clean PROPERTIES
+    FIXTURES_SETUP tc_people_recording_clean)
+
+  add_test(NAME smoke.recording_people_consented
+    COMMAND tiercel-track --headless
+            --config "${TC_CONFIG_DIR}/track_people.yml"
+            --input "${TC_FIXTURE_VIDEO}" --max-frames 5
+            --record "${TC_PEOPLE_RECORDING}" --record-consent
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+  set_tests_properties(smoke.recording_people_consented PROPERTIES
+    FIXTURES_REQUIRED "tc_video;tc_people_recording_clean"
+    FIXTURES_SETUP tc_people_recording TIMEOUT 180)
+
+  add_test(NAME smoke.recording_people_consent_noted
+    COMMAND "${CMAKE_COMMAND}" -E cat "${TC_PEOPLE_RECORDING}/meta.json")
+  set_tests_properties(smoke.recording_people_consent_noted PROPERTIES
+    FIXTURES_REQUIRED tc_people_recording
+    PASS_REGULAR_EXPRESSION "\"people_consent\": true" TIMEOUT 30)
+
   add_test(NAME smoke.help COMMAND tiercel-track --help)
   set_tests_properties(smoke.help PROPERTIES PASS_REGULAR_EXPRESSION "--headless")
 

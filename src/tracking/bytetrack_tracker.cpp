@@ -310,6 +310,10 @@ public:
   // people count) can never mistake a new person for the one it knew.
   void reset() override { tracks_.clear(); }
 
+  // A time step of zero is charged as a nominal frame time (see predict), so the first frame
+  // after a reset counts as the first hit like any other
+  bool accepts_unusable_dt() const override { return true; }
+
   const char* name() const override { return "bytetrack"; }
 
 private:

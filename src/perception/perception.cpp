@@ -7,7 +7,8 @@ namespace tc
 namespace
 {
 
-const char* kKnownTypes = "pose_rtmpose, owner_aruco, people_count, gesture_arm, keypoint_replay";
+const char* kKnownTypes =
+    "pose_rtmpose, owner_aruco, people_count, gesture_arm, gesture_taught, keypoint_replay";
 
 std::unique_ptr<IPerceptionModule> make_module(const ModuleConfig& mod)
 {
@@ -28,6 +29,10 @@ std::unique_ptr<IPerceptionModule> make_module(const ModuleConfig& mod)
   {
     return make_gesture_arm_module(mod);
   }
+  if (type == "gesture_taught")
+  {
+    return make_gesture_taught_module(mod);
+  }
   if (type == "keypoint_replay")
   {
     return make_keypoint_replay_module(mod);
@@ -41,11 +46,9 @@ const std::vector<PerceptionType>& perception_types()
 {
   // Adding a module that issues Intents? Mark it true here: that is what keeps it from
   // being configured beside a controller.
-  static const std::vector<PerceptionType> types = {{"pose_rtmpose", false},
-                                                    {"owner_aruco", false},
-                                                    {"people_count", false},
-                                                    {"gesture_arm", true},
-                                                    {"keypoint_replay", false}};
+  static const std::vector<PerceptionType> types = {{"pose_rtmpose", false},  {"owner_aruco", false},
+                                                    {"people_count", false},  {"gesture_arm", true},
+                                                    {"gesture_taught", true}, {"keypoint_replay", false}};
   return types;
 }
 
@@ -61,6 +64,8 @@ const char* to_string(IntentKind kind)
       return "point_left";
     case IntentKind::PointRight:
       return "point_right";
+    case IntentKind::Taught:
+      return "taught";
   }
   return "unknown";
 }
@@ -101,6 +106,8 @@ void require_perception_order(const PipelineConfig& config)
   bool keypoints_from_model = false;
   bool keypoints_from_replay = false;
   bool owner_source = false;
+  bool gesture_arm_listed = false;
+  bool gesture_taught_listed = false;
 
   for (const auto& mod : config.perception)
   {
@@ -147,6 +154,30 @@ void require_perception_order(const PipelineConfig& config)
       {
         fail("needs an owner: list owner_aruco before it, or set require_owner: false");
       }
+      gesture_arm_listed = true;
+    }
+    else if (mod.type == "gesture_taught")
+    {
+      if (!keypoints_from_model && !keypoints_from_replay)
+      {
+        fail("needs keypoints: list pose_rtmpose or keypoint_replay before it");
+      }
+      // Taught gestures are always owner-only (no require_owner); a replayed log may carry it
+      if (!owner_source && !keypoints_from_replay)
+      {
+        fail("needs an owner: list owner_aruco before it");
+      }
+      if (!gesture_arm_listed)
+      {
+        fail("must be listed after gesture_arm: a recall has to be seen first on the same frame");
+      }
+      if (gesture_taught_listed)
+      {
+        fail("can be listed only once");
+      }
+      // B9.4 adds: hold_s must be at least gesture_arm's recall hold (needs both modules'
+      // parameters, so it is checked there)
+      gesture_taught_listed = true;
     }
   }
 }

@@ -353,6 +353,272 @@ TEST_CASE("The smallest box around the tag is the owner", "[owner_aruco]")
   REQUIRE(locked_on(step(*module, frame, {track(7, big), track(1, a)}), 1, tc::Validity::Fresh));
 }
 
+namespace
+{
+
+// A frame with the people drawn and the owner's tag centred on `centre`, wherever that is.
+tc::Frame render_tag_at(int frame_index, const std::vector<Person>& people, cv::Point centre,
+                        int tag_px = kTagPx)
+{
+  tc::Frame frame = render(frame_index, people, {});
+  const cv::Mat tag = make_tag(kOwnerTag, tag_px);
+  tag.copyTo(frame.img(cv::Rect(centre.x - tag.cols / 2, centre.y - tag.rows / 2, tag.cols, tag.rows)));
+  return frame;
+}
+
+const cv::Scalar kOtherColour(60, 160, 60);
+const cv::Scalar kOwnerColour(40, 90, 200);
+
+// The owner's box and tag for the choice-rule tests: a 100 x 260 box with the tag (40 px) on the
+// chest, 0.18 of the box height from its top and centred across it.
+const Person kOwnerBox{cv::Rect(200, 120, 100, 260), kOwnerColour};
+const cv::Point kOwnerTagCentre(250, 168);
+
+} // namespace
+
+// Choice rule (technical debt 2.24): among the boxes around the tag, the one where the tag sits
+// like a chest tag (torso height, near the middle across, a plausible size for the box) is the
+// owner, not simply the smallest box.
+
+TEST_CASE("A smaller person's box that overlaps the owner and holds the tag does not take the lock",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+
+  SECTION("the tag is too big for the small box (a farther person)")
+  {
+    const Person far_person{cv::Rect(220, 100, 60, 130), kOtherColour};
+    REQUIRE(far_person.box.contains(kOwnerTagCentre));
+    REQUIRE(far_person.box.area() < kOwnerBox.box.area());
+    const tc::Frame frame = render_tag_at(0, {kOwnerBox, far_person}, kOwnerTagCentre);
+    REQUIRE(
+        locked_on(step(*module, frame, {track(1, kOwnerBox), track(2, far_person)}), 1, tc::Validity::Fresh));
+  }
+
+  SECTION("the tag is far down in the small box, not at chest height")
+  {
+    const Person owner{cv::Rect(200, 200, 100, 260), kOwnerColour};
+    const cv::Point tag_centre(250, 248);
+    const Person shorter{cv::Rect(215, 40, 70, 240), kOtherColour};
+    REQUIRE(shorter.box.contains(tag_centre));
+    REQUIRE(shorter.box.area() < owner.box.area());
+    const tc::Frame frame = render_tag_at(0, {owner, shorter}, tag_centre);
+    REQUIRE(locked_on(step(*module, frame, {track(1, owner), track(2, shorter)}), 1, tc::Validity::Fresh));
+  }
+}
+
+TEST_CASE("The lock stays on the owner while a smaller person crosses in front of the tag",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  int crossing = 0;
+  for (int i = 0; i < 60; ++i)
+  {
+    const Person other{cv::Rect(100 + 3 * i, 100, 60, 130), kOtherColour};
+    crossing += other.box.contains(kOwnerTagCentre) ? 1 : 0;
+    const tc::Frame frame = render_tag_at(i, {kOwnerBox, other}, kOwnerTagCentre);
+    REQUIRE(locked_on(step(*module, frame, {track(1, kOwnerBox), track(2, other)}), 1, tc::Validity::Fresh));
+  }
+  REQUIRE(crossing > 10); // the other person really does hold the tag's centre for a while
+}
+
+TEST_CASE("A smaller box that is the owner still gets the lock when a nearer person's box holds the tag too",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  // a small, distant owner: a 60 x 180 box with a 24 px tag centred on the chest ...
+  const Person owner{cv::Rect(300, 200, 60, 180), kOwnerColour};
+  const cv::Point tag_centre(330, 254);
+  // ... and a nearer, larger person whose box also holds the tag centre, well off its centre line
+  const Person nearer{cv::Rect(282, 150, 160, 330), kOtherColour};
+  REQUIRE(owner.box.contains(tag_centre));
+  REQUIRE(nearer.box.contains(tag_centre));
+  const tc::Frame frame = render_tag_at(0, {nearer, owner}, tag_centre, 24);
+  REQUIRE(locked_on(step(*module, frame, {track(2, nearer), track(1, owner)}), 1, tc::Validity::Fresh));
+}
+
+TEST_CASE("An existing lock does not jump to an overlapping box that is only slightly more plausible",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  const Person bystander{cv::Rect(450, 120, 100, 260), kOtherColour};
+  for (int i = 0; i < 5; ++i)
+  {
+    const tc::Frame frame = render_tag_at(i, {kOwnerBox, bystander}, kOwnerTagCentre);
+    REQUIRE(
+        locked_on(step(*module, frame, {track(1, kOwnerBox), track(2, bystander)}), 1, tc::Validity::Fresh));
+  }
+
+  // A 90 x 200 box holds the tag too; its tag is a little better placed than on the owner's box,
+  // and it is the smaller box, but not by enough to take the lock.
+  const Person rival{cv::Rect(205, 88, 90, 200), kOtherColour};
+  REQUIRE(rival.box.contains(kOwnerTagCentre));
+  REQUIRE(rival.box.area() < kOwnerBox.box.area());
+  for (int i = 5; i < 20; ++i)
+  {
+    const tc::Frame frame = render_tag_at(i, {kOwnerBox, rival, bystander}, kOwnerTagCentre);
+    // the lock stays, but the tag is not seen on the owner alone: Predicted, not Fresh
+    REQUIRE(locked_on(step(*module, frame, {track(1, kOwnerBox), track(2, rival), track(3, bystander)}), 1,
+                      tc::Validity::Predicted));
+  }
+}
+
+TEST_CASE("An existing lock does not move while its own box still holds the tag, whoever else holds it",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  // the tag sits low on a 100 x 300 box (0.58 of its height: the edge of a chest tag)
+  const Person low{cv::Rect(200, 6, 100, 300), kOwnerColour};
+  const cv::Point tag_centre(250, 180);
+  for (int i = 0; i < 5; ++i)
+  {
+    const tc::Frame frame = render_tag_at(i, {low}, tag_centre);
+    REQUIRE(locked_on(step(*module, frame, {track(1, low)}), 1, tc::Validity::Fresh));
+  }
+  // a larger box appears around the same tag with the tag exactly at a chest's place: the better
+  // fit, but a hand-off to a bystander is the wrong way to be wrong, so the lock stays
+  const Person chest{cv::Rect(175, 40, 150, 400), kOtherColour};
+  const tc::Frame frame = render_tag_at(5, {chest, low}, tag_centre);
+  REQUIRE(low.box.area() < chest.box.area());
+  REQUIRE(locked_on(step(*module, frame, {track(1, low), track(2, chest)}), 1, tc::Validity::Predicted));
+}
+
+TEST_CASE("A held owner that fits clearly better than an overlapping bystander stays Fresh",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  // a bystander walking behind the owner: a 120 x 300 box that holds the tag centre 36 px off its
+  // own centre line, well outside what a worn tag looks like
+  const Person bystander{cv::Rect(kOwnerTagCentre.x - 96, 100, 120, 300), kOtherColour};
+  REQUIRE(bystander.box.contains(kOwnerTagCentre));
+  for (int i = 0; i < 20; ++i)
+  {
+    const tc::Frame frame = render_tag_at(i, {bystander, kOwnerBox}, kOwnerTagCentre);
+    const tc::PerceptionOutput out = step(*module, frame, {track(1, kOwnerBox), track(2, bystander)});
+    // the first frame locks (the bystander's box is the clearly worse fit); the lock is then
+    // refreshed every frame
+    REQUIRE(locked_on(out, 1, tc::Validity::Fresh));
+  }
+}
+
+TEST_CASE("When the tracker swaps two ids while the boxes overlap, the held id is not Fresh until the tag "
+          "is alone on a box",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  // person 1 carries the tag (the owner) and is tracked as id 1 until frame 64. The tag's centre
+  // is inside person 2's box from frame 60 to frame 79.
+  constexpr int kSwapAt = 65;
+  constexpr int kLastOverlap = 79;
+  for (int i = 0; i < 150; ++i)
+  {
+    const Person owner = person1(i);
+    const Person bystander = person2(i);
+    const bool swapped = i >= kSwapAt;
+    const tc::Frame frame = render(i, {bystander, owner}, {Tag{kOwnerTag, kTagPx, &owner}});
+    // after the swap the owner is id 7 and the bystander has the held id 1
+    const tc::PerceptionOutput out =
+        step(*module, frame, {track(swapped ? 7 : 1, owner), track(swapped ? 1 : 2, bystander)});
+    if (i >= kSwapAt && i <= kLastOverlap)
+    {
+      REQUIRE(owner.box.contains(cv::Point(owner.box.x + 50, owner.box.y + 48)));
+      REQUIRE(bystander.box.contains(cv::Point(owner.box.x + 50, owner.box.y + 48)));
+      // the lock is kept on id 1 (it never moves while its box holds the tag) but it is not
+      // reported as seen: the tag is inside two boxes and neither is clearly the better fit
+      REQUIRE(locked_on(out, 1, tc::Validity::Predicted));
+    }
+    else if (i == kLastOverlap + 3)
+    {
+      // the boxes have separated and the tag is alone in id 7's box: the lock moves to it at once
+      REQUIRE(locked_on(out, 7, tc::Validity::Fresh));
+    }
+  }
+}
+
+TEST_CASE("A tag in an implausible place on the only box around it does not move an existing lock",
+          "[owner_aruco][choice]")
+{
+  // person 2's box alone holds the tag, near the bottom of the box: not where a chest tag is
+  const Person a = person1(5);
+  const Person b = person2(5);
+  const cv::Point low_on_b(b.box.x + b.box.width / 2, b.box.y + b.box.height * 9 / 10);
+  REQUIRE_FALSE(a.box.contains(low_on_b));
+  const tc::Frame frame = render_tag_at(5, {b, a}, low_on_b);
+
+  SECTION("a lock on another track is kept, as Predicted (the tag was not seen on it)")
+  {
+    auto module = tc::make_owner_aruco_module(make_config());
+    lock_first(*module);
+    REQUIRE(locked_on(step(*module, frame, {track(1, a), track(2, b)}), 1, tc::Validity::Predicted));
+  }
+
+  SECTION("with no lock held it is taken, as before: a single box around the tag is not second-guessed")
+  {
+    auto module = tc::make_owner_aruco_module(make_config());
+    REQUIRE(locked_on(step(*module, frame, {track(1, a), track(2, b)}), 2, tc::Validity::Fresh));
+  }
+}
+
+TEST_CASE("A larger overlapping box that fits as well as the owner's does not get the lock",
+          "[owner_aruco][choice]")
+{
+  // the bystander's 120 x 300 box has the tag at 0.23 of its height, 0.13 of its height in size and
+  // `dx` pixels off its centre line: as good a chest-tag fit as the owner's box, or better
+  for (const int dx : {0, 8, 20})
+  {
+    DYNAMIC_SECTION("bystander centre line " << dx << " px from the tag")
+    {
+      auto module = tc::make_owner_aruco_module(make_config());
+      const Person bystander{cv::Rect(kOwnerTagCentre.x - 60 + dx, 100, 120, 300), kOtherColour};
+      REQUIRE(bystander.box.contains(kOwnerTagCentre));
+      const tc::Frame frame = render_tag_at(0, {bystander, kOwnerBox}, kOwnerTagCentre);
+      const tc::PerceptionOutput out = step(*module, frame, {track(1, kOwnerBox), track(2, bystander)});
+      REQUIRE_FALSE((out.owner_id.has_value() && *out.owner_id == 2));
+    }
+  }
+}
+
+TEST_CASE("A held lock whose own box is implausible this frame is not handed to a bystander",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  for (int i = 0; i < 5; ++i)
+  {
+    const tc::Frame frame = render_tag_at(i, {kOwnerBox}, kOwnerTagCentre);
+    REQUIRE(locked_on(step(*module, frame, {track(1, kOwnerBox)}), 1, tc::Validity::Fresh));
+  }
+  // the owner's tracked box lags the person: the tag is now 0.4 of the box width off its centre
+  // line, near its edge, so this box does not fit a chest tag. A bystander's box holds the tag
+  // with a good fit.
+  const cv::Point tag_centre(kOwnerBox.box.x + 90, 168);
+  const Person bystander{cv::Rect(tag_centre.x - 45, 100, 90, 260), kOtherColour};
+  REQUIRE(kOwnerBox.box.contains(tag_centre));
+  REQUIRE(bystander.box.contains(tag_centre));
+  const tc::Frame frame = render_tag_at(5, {kOwnerBox, bystander}, tag_centre);
+  REQUIRE(locked_on(step(*module, frame, {track(1, kOwnerBox), track(2, bystander)}), 1,
+                    tc::Validity::Predicted));
+}
+
+TEST_CASE("Two boxes that fit about equally give no lock until only one holds the tag",
+          "[owner_aruco][choice]")
+{
+  auto module = tc::make_owner_aruco_module(make_config());
+  const Person a = kOwnerBox;
+  const Person b{cv::Rect(kOwnerBox.box.x + 5, kOwnerBox.box.y, 100, 260), kOtherColour};
+  REQUIRE(a.box.contains(kOwnerTagCentre));
+  REQUIRE(b.box.contains(kOwnerTagCentre));
+  int i = 0;
+  for (; i < 5; ++i)
+  {
+    const tc::Frame frame = render_tag_at(i, {b, a}, kOwnerTagCentre);
+    REQUIRE(released(step(*module, frame, {track(1, a), track(2, b)})));
+  }
+  // the other person steps away: only one box holds the tag, and the lock is taken
+  const Person away{cv::Rect(400, 120, 100, 260), kOtherColour};
+  const tc::Frame frame = render_tag_at(i, {away, a}, kOwnerTagCentre);
+  REQUIRE(locked_on(step(*module, frame, {track(1, a), track(2, away)}), 1, tc::Validity::Fresh));
+}
+
 TEST_CASE("Tracks that are not Fresh or Predicted cannot be the owner", "[owner_aruco]")
 {
   auto module = tc::make_owner_aruco_module(make_config());

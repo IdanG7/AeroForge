@@ -555,10 +555,11 @@ public:
 
   // Starts saving the run. Call it after start() (the frame size and rate come from the
   // opened source) and before the first tick.
-  bool start_recording(const std::string& dir, const std::string& config_text)
+  bool start_recording(const std::string& dir, const std::string& config_text, bool people_consent)
   {
     tc::RecordingMeta meta;
     meta.tiercel_version = TIERCEL_VERSION;
+    meta.people_consent = people_consent;
     meta.source = source_->describe();
     const cv::Size size = source_->frame_size();
     meta.width = size.width;
@@ -1385,7 +1386,8 @@ int main(int argc, char** argv)
       std::ifstream config_file(opt.config_path);
       std::stringstream config_text;
       config_text << config_file.rdbuf();
-      if (!engine.start_recording(opt.record_dir, config_text.str()))
+      if (!engine.start_recording(opt.record_dir, config_text.str(),
+                                  opt.record_consent && config_looks_for_people(config)))
       {
         engine.stop();
         return 1;
