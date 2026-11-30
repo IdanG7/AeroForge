@@ -387,7 +387,7 @@ endif()
 
 include(GNUInstallDirs)
 
-install(TARGETS tc_core tc_vision tc_tracking tc_estimate tc_control tc_pipeline
+install(TARGETS tc_core tc_vision tc_tracking tc_estimate tc_control tc_pipeline tc_perception
   EXPORT TiercelTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
