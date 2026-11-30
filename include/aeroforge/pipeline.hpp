@@ -24,8 +24,11 @@ struct StageTimings
 struct PipelineOutput
 {
   std::vector<Detection> detections; // raw detector output
-  std::vector<Detection> tracked;    // after the tracker stage (same as detections if none)
-  std::optional<Pose3D> pose;        // camera frame; check pose->validity
+  // False on a frame the detector was not run on (detect_every above 1): `detections` is then
+  // empty because nothing was looked for, and `tracked` holds predictions only.
+  bool detector_ran{true};
+  std::vector<Detection> tracked; // after the tracker stage (same as detections if none)
+  std::optional<Pose3D> pose;     // camera frame; check pose->validity
   // Unlimited controller output in the body frame. It must go through SafetyGate before
   // it is sent anywhere.
   std::optional<Eigen::Vector3d> velocity_cmd_body;

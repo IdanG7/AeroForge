@@ -95,9 +95,66 @@ void require_intents_isolated(const PipelineConfig& config, bool pipeline_has_co
   }
 }
 
+void require_perception_order(const PipelineConfig& config)
+{
+  // What has been listed so far
+  bool keypoints_from_model = false;
+  bool keypoints_from_replay = false;
+  bool owner_source = false;
+
+  for (const auto& mod : config.perception)
+  {
+    const auto fail = [&mod](const std::string& why)
+    { throw std::runtime_error("perception module '" + mod.name + "' (type " + mod.type + "): " + why); };
+
+    if (mod.type == "keypoint_replay")
+    {
+      if (keypoints_from_model)
+      {
+        fail("cannot be combined with pose_rtmpose: both write the keypoints");
+      }
+      if (owner_source)
+      {
+        fail("must be listed before owner_aruco: a replayed log would overwrite the owner");
+      }
+      keypoints_from_replay = true;
+    }
+    else if (mod.type == "pose_rtmpose")
+    {
+      if (keypoints_from_replay)
+      {
+        fail("cannot be combined with keypoint_replay: both write the keypoints");
+      }
+      keypoints_from_model = true;
+    }
+    else if (mod.type == "owner_aruco")
+    {
+      if (keypoints_from_model)
+      {
+        fail("must be listed before pose_rtmpose: the pose module gives the owner a keypoint slot "
+             "first, and can only do that when it knows who the owner is");
+      }
+      owner_source = true;
+    }
+    else if (mod.type == "gesture_arm")
+    {
+      if (!keypoints_from_model && !keypoints_from_replay)
+      {
+        fail("needs keypoints: list pose_rtmpose or keypoint_replay before it");
+      }
+      // A replayed log may carry the owner; a pose model never does
+      if (get_param<bool>(mod.params, "require_owner", true) && !owner_source && !keypoints_from_replay)
+      {
+        fail("needs an owner: list owner_aruco before it, or set require_owner: false");
+      }
+    }
+  }
+}
+
 Perception::Perception(const PipelineConfig& config, bool pipeline_has_controller)
 {
   require_intents_isolated(config, pipeline_has_controller);
+  require_perception_order(config);
   for (const auto& mod : config.perception)
   {
     try

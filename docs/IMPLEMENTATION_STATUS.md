@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated 2026-11-29 (stage A section added; the rest is as of 2026-11-26). Everything on this page was checked against the source and, where
+Last updated 2026-11-30 (stage B section added; stage A as of 2026-11-29; the rest is as of 2026-11-26). Everything on this page was checked against the source and, where
 it says "verified", against a run on the machine described below. Nothing is claimed from
 the older README or progress notes.
 
@@ -90,6 +90,53 @@ Not verified:
 - The recording hardening fixes (see `TECHNICAL_DEBT.md` 2.18 to 2.22): their tests were written after
   the fixes and were not seen failing first.
 
+## Stage B: people perception on a webcam (2026-11-30)
+
+What was added (milestones B0 to B7 of `plans/stage-b-perception.md`, in the working tree of
+branch `feat/stage-b0-scaffolding`, not merged): the perception runner, the config list
+`pipeline.perception:` and the module order check; a person detector (`person_yolox`); a
+native multi-person tracker (`bytetrack`); owner lock by a worn ArUco tag; body pose (MediaPipe
+pose or RTMPose through `cv::dnn`); a people count as a range; arm gestures that produce
+intents only; keypoint replay; a perception log; scoring for several people and for gestures
+(`--eval-people`, `--eval-gestures`, `--gate`, and `aeroforge-annotate --people` /
+`--gestures`); `tools/fetch_models.cmake` with the manifests in `models/`; SHA-256 and
+Hungarian assignment in `include/aeroforge/`. Design: `plans/stage-b-perception.md`.
+Architecture: `ARCHITECTURE.md`, "Perception layer".
+
+Environment: Windows 11 x64, Visual Studio 2022, Intel Core i5-11600K (CPU only), preset
+`win-rel` (Release), 2026-11-30.
+
+| Check | Result |
+|-------|--------|
+| Test suite on the integrated tree | **283 tests, 0 failed, 1 skipped.** The skipped one is the RTMPose accuracy test: that model needs a manual download and was not installed. New and changed sources also compile under GCC 13 `-Wall -Wextra -Werror -pedantic` (compile check only, not linked or run; `aeroforge-annotate` could not be checked that way) |
+| Debug run of the final tree | same result: 0 failed, 1 skipped (`win-debug-tests`, Windows x64, 2026-11-30) |
+| Person detector, YOLOX-s from OpenCV Zoo through `cv::dnn` (OpenCV 4.11): **7 CC0 still images, 11 hand-annotated people** | loads and runs with no extra dependency. 11 of 11 found, 0 false detections, at IoU 0.5. Median detect time **196 ms per frame** at 640 input in the application (about 5 frames per second). Feeds RGB as the Zoo demos do; RGB against BGR could not be told apart on this set |
+| Multi-person tracker (native ByteTrack-style): **20 seeded synthetic scenes, 27,000 true boxes** | recall 0.990, 10 identity switches, 14 false outputs, about 7 microseconds per update, with the coast limit of 1.5 seconds (`max_coast_s`). All 10 switches are swaps while two boxes overlap. With the earlier limit of 30 frames: recall 0.988, 20 switches, 13 false outputs |
+| Detector on one frame in N (`detect_every`), tracker on the same 20 synthetic scenes, a predicted box counted when it overlaps the true one at IoU 0.5 | every 2: recall 0.980, 14 switches, 77 false outputs. Every 3: 0.967, 8, 154. Every 5: 0.942, 22, 113 |
+| `detect_every` and speed: `configs/track_people.yml` on the **synthetic clip, which contains no people** (so the pose model never runs), 90 frames from a file, i5-11600K | every frame: 4.8 frames per second. Every 3: 13.4. Every 5: 20.3. A frame with a detection still takes about 195 ms. From a file, not a camera: live, the frames that arrive during those 195 ms are not processed |
+| People counter: **200 seeded synthetic scenarios** with deliberately broken tracks | the true count is inside the reported range in 197 (98.5%). Mean range width 3.5 people (wide). The 3 misses all had the low end above the truth. Memory is bounded: at most 31 tracks held over a 100,000-frame synthetic run |
+| Owner lock by ArUco tag: **synthetic frames** | locks on the first frame. 0 wrong-lock frames over 150 frames in which two people cross (37 overlapping frames). Holds through a 1 s tag occlusion |
+| Pose through `cv::dnn`, MediaPipe pose (Apache-2.0, fetched automatically): **7 public-domain / CC0 still images, 42 hand-annotated arm keypoints** | 42 of 42 within 0.2 x box size and 42 of 42 within 0.1. About 13 ms per person |
+| Pose, RTMPose-t: same 7 stills | measured 42 of 42 at about 10 ms per person on one machine during development. It is published only inside a zip, has no licence statement for its weights, and is a manual install; its test skips when the model is absent, and was skipped in the run above |
+| Gestures: **synthetic stick figures** at 30 fps with jitter and 5% dropped keypoints | recall missed 0 of 200, mean latency 0.64 s. Confirm and point take about 1 s. In 25.1 simulated minutes of distractors (walking, waving, head scratching, hands on hips, idle, stretching): 0 false confirms, 0 false points, **32 false recalls**, every one from stretching (1.27 per minute against a target of 0.1). The 0.1 target test is marked as an allowed failure and still fails. Confirm and point held 1.2 s are recognised about 84 to 90% of the time, against 99.5% for recall |
+| Full chain: `configs/track_people.yml` (person_yolox, bytetrack, owner_aruco, pose_rtmpose with `model: mediapipe_pose`, people_count, gesture_arm) on the **synthetic clip, which contains no people** | constructs and runs headless (`smoke.people_chain_runs`). This proves it runs, not that it finds anyone |
+
+A false recall is a stop request, the safe direction to be wrong. The owner accepted this for
+now on 2026-11-30 (`plans/stage-b-perception.md`, "Decisions after B1 to B7").
+
+Not verified:
+
+- Anything on real camera footage of people. The detector and pose results are on seven easy
+  still images; everything else is synthetic.
+- The full chain on a clip with people in it.
+- macOS and Linux builds: CI has not run on this branch.
+- `aeroforge-annotate --people` and `--gestures` beyond starting up: no key or mouse
+  interaction was exercised.
+- Gesture recognition on real keypoints, and gesture range in metres.
+- Detector accuracy on small or distant people, or from above.
+- Regression tests seen failing first, for the app-level smoke tests added after the code (the
+  author broke the logic on purpose to confirm they catch it). See `TECHNICAL_DEBT.md` 2.34.
+
 ## Inventory
 
 States: **Verified** (implemented and exercised by a test or run recorded above),
@@ -127,7 +174,11 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 | Norfair Python service (`services/norfair`) | Unverified | Not run here |
 | Camera calibration, lens distortion | Missing | Intrinsics are typed into the config |
 | Learned single-target tracker (`type: vit`, OpenCV TrackerVit) | Verified on one synthetic clip, Windows only | See "Stage A" below. Not measured on real footage. Checked with OpenCV 4.11 only; contains a workaround for an OpenCV 4.11 bug |
-| Learned detectors (YOLO etc.) | Missing | Mentioned in old docs only |
+| Person detector (`person_yolox`, YOLOX-s) | Verified on 7 still images, Windows only | See "Stage B". About 5 frames per second on the CPU. Not tested on real video, small or distant people, or aerial views |
+| Other learned detectors (YOLO etc.) | Missing | Mentioned in old docs only |
+| Multi-person tracker (`bytetrack`) | Verified on synthetic scenes, Windows only | See "Stage B". Not run with the real detector on real video |
+| Perception modules: owner lock, pose, people count, arm gestures, keypoint replay, perception log | Verified on stills and synthetic data, Windows only | See "Stage B". Gestures produce logged intents only; nothing consumes them. Not run on real footage |
+| Multi-person and gesture scoring (`--eval-people`, `--eval-gestures`, `--gate`) | Verified by unit tests and hand-computed cases | See "Stage B" |
 
 ### Estimation, control, simulation, safety
 
@@ -149,7 +200,7 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 |-----------|-------|-------|
 | `aeroforge-track` headless mode and JSON report | Verified | |
 | `aeroforge-track` GUI | Partial | Starts, renders, exits cleanly. Interaction not checked by a person. Video drawn 1:1, no scaling |
-| `aeroforge-annotate` (ground-truth box tool) | Partial | Compiles. Interactive use not tested by a person. Shows the image 1:1, no scaling |
+| `aeroforge-annotate` (ground-truth box tool) | Partial | Compiles. Interactive use not tested by a person. Shows the image 1:1, no scaling. The `--people` and `--gestures` modes were started; no key or mouse interaction was exercised |
 | `demo_viewer` | Unverified | Builds; not run in this pass |
 | Panels for logs, configuration editing, recording | Missing | Recording is by command-line flag `--record` only |
 
@@ -224,6 +275,7 @@ Not covered by that review: the CMake files, the two detectors and the Python wr
 
 - macOS and Linux are covered by CI only: nobody has run the GUI or a camera there. Stage A (recording, scoring, `vit`, annotate tool) has not been built there at all.
 - No real-footage clip has been recorded and annotated, so no tracker has a measured score on real footage.
+- Stage B has not been built or run on macOS and Linux, and nothing in it has run on real footage of people (see "Stage B").
 - The release workflow has not been run since it became manual.
 
 ## Checklist for a person at the machine (about ten minutes)

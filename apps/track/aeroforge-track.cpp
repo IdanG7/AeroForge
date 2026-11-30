@@ -34,6 +34,7 @@
 #include <map>
 #include <opencv2/imgproc.hpp>
 #include <optional>
+#include <set>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
@@ -48,6 +49,15 @@ namespace
 // Command line
 // ──────────────────────────────────────────────────────────────────────────
 
+// A limit on one metric of an active evaluation: `--gate success_auc>=0.8`
+struct Gate
+{
+  std::string metric;
+  bool at_least{true}; // >= (true) or <= (false)
+  double limit{0.0};
+  std::string limit_text; // as typed, for messages
+};
+
 struct Options
 {
   std::string config_path;
@@ -57,9 +67,13 @@ struct Options
   uint64_t max_frames{0}; // 0 = until the source ends (headless) / window closes (GUI)
   std::optional<cv::Rect> roi;
   std::string record_dir;             // write a recording of this run here
+  bool record_consent{false};         // the people who may be filmed agreed to be recorded
   bool replay_events{false};          // --input is a recording: re-apply its selections and resets
   std::string eval_path;              // ground truth to score the tracker against
   std::optional<double> eval_min_auc; // fail (exit 3) when the success AUC is below this
+  std::string eval_people_path;       // several people (and owner, count) to score against
+  std::string eval_gestures_path;     // gesture windows to score intents against
+  std::vector<Gate> gates;            // exit 3 when a metric of an active evaluation breaks one
 };
 
 void print_usage(const char* prog)
@@ -71,11 +85,25 @@ void print_usage(const char* prog)
               "  --input <path>      replay this video file or recording directory instead of\n"
               "                      pipeline.input\n"
               "  --record <dir>      save this run (video, per-frame results, selections) to <dir>\n"
+              "  --record-consent    required with --record when the config looks for people:\n"
+              "                      confirms that those who may be filmed agreed to it\n"
               "  --replay-events     with a recording as --input: repeat its target selections\n"
               "  --eval <file>       score the tracker against this ground truth (JSON Lines);\n"
               "                      adds an \"evaluation\" block to the report\n"
               "  --eval-min-auc <x>  with --eval and --headless: exit with code 3 if the success AUC\n"
               "                      is below x (a perfect tracker scores 0.952, not 1)\n"
+              "  --eval-people <file> score all tracks against the people in this ground truth\n"
+              "                      (JSON Lines: index, people[id, box], owner); adds an\n"
+              "                      \"evaluation_people\" block. Use this, not --eval, with a\n"
+              "                      multi-person tracker (--eval refuses one)\n"
+              "  --eval-gestures <file> score the intents of the perception modules against these\n"
+              "                      gesture windows (JSON Lines: start, end, gesture); adds an\n"
+              "                      \"evaluation_gestures\" block\n"
+              "  --gate <m><=<x> | <m>>=<x>\n"
+              "                      with --headless and an evaluation: exit 3 when metric m of the\n"
+              "                      evaluation breaks the limit. Repeatable. An unknown metric is a\n"
+              "                      usage error. Metrics are the names in the evaluation blocks\n"
+              "                      (success_auc, id_switches, missed_recall, ...)\n"
               "  --headless          run without a window and print a JSON report\n"
               "  --roi x,y,w,h       select this region as the target on the first frame\n"
               "  --max-frames <n>    stop after n frames\n"
@@ -113,6 +141,59 @@ std::optional<cv::Rect> parse_roi(const std::string& text)
   }
   return cv::Rect(static_cast<int>(v[0]), static_cast<int>(v[1]), static_cast<int>(v[2]),
                   static_cast<int>(v[3]));
+}
+
+// "metric<=x" or "metric>=x". Returns false (after printing why) for anything else.
+bool parse_gate(const std::string& text, Gate& gate)
+{
+  const size_t op = text.find_first_of("<>");
+  if (op == std::string::npos || op == 0 || op + 1 >= text.size() || text[op + 1] != '=')
+  {
+    spdlog::error("--gate must be <metric><=<x> or <metric>>=<x>, got '{}'", text);
+    return false;
+  }
+  gate.metric = text.substr(0, op);
+  gate.at_least = text[op] == '>';
+  gate.limit_text = text.substr(op + 2);
+  char* end = nullptr;
+  gate.limit = std::strtod(gate.limit_text.c_str(), &end);
+  if (gate.limit_text.empty() || end == gate.limit_text.c_str() || *end != '\0' || !std::isfinite(gate.limit))
+  {
+    spdlog::error("--gate needs a number after the comparison, got '{}'", text);
+    return false;
+  }
+  return true;
+}
+
+// Empty when the metrics satisfy the gate, otherwise the message to print.
+std::string check_gate(const Gate& gate, const std::map<std::string, double>& metrics)
+{
+  const auto found = metrics.find(gate.metric);
+  if (found == metrics.end())
+  {
+    return fmt::format("gate failed: {} was not measured in this run", gate.metric);
+  }
+  const bool ok = gate.at_least ? found->second >= gate.limit : found->second <= gate.limit;
+  if (ok)
+  {
+    return {};
+  }
+  return fmt::format("gate failed: {} = {:.4g}, required {} {}", gate.metric, found->second,
+                     gate.at_least ? ">=" : "<=", gate.limit_text);
+}
+
+// Config module types that track several people at once. Single-target scoring (--eval)
+// follows `tracked.front()`, which with these would be an arbitrary person.
+const char* multi_person_tracker(const af::PipelineConfig& config)
+{
+  for (const auto& module : config.modules)
+  {
+    if (module.type == "bytetrack")
+    {
+      return "bytetrack";
+    }
+  }
+  return nullptr;
 }
 
 // Returns false (after printing why) when the arguments are unusable.
@@ -162,6 +243,10 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
         return false;
       opt.record_dir = v;
     }
+    else if (arg == "--record-consent")
+    {
+      opt.record_consent = true;
+    }
     else if (arg == "--replay-events")
     {
       opt.replay_events = true;
@@ -186,6 +271,32 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
         return false;
       }
       opt.eval_min_auc = x;
+    }
+    else if (arg == "--eval-people")
+    {
+      const char* v = value("--eval-people");
+      if (!v)
+        return false;
+      opt.eval_people_path = v;
+    }
+    else if (arg == "--eval-gestures")
+    {
+      const char* v = value("--eval-gestures");
+      if (!v)
+        return false;
+      opt.eval_gestures_path = v;
+    }
+    else if (arg == "--gate")
+    {
+      const char* v = value("--gate");
+      if (!v)
+        return false;
+      Gate gate;
+      if (!parse_gate(v, gate))
+      {
+        return false;
+      }
+      opt.gates.push_back(std::move(gate));
     }
     else if (arg == "--report")
     {
@@ -298,7 +409,8 @@ class Engine
 public:
   explicit Engine(const af::PipelineConfig& config)
       : pipeline_(config), perception_(config, pipeline_.has_controller()),
-        source_(af::make_frame_source(config.input)), drone_(af::make_mock_drone()), gate_(config.safety)
+        source_(af::make_frame_source(config.input)), drone_(af::make_mock_drone()), gate_(config.safety),
+        fallback_fps_(config.input.fps > 0 ? static_cast<double>(config.input.fps) : 30.0)
   {
   }
 
@@ -309,6 +421,11 @@ public:
       return false;
     }
     drone_->connect();
+    if (gesture_truth_)
+    {
+      const double fps = source_->nominal_fps() > 0.0 ? source_->nominal_fps() : fallback_fps_;
+      gesture_eval_.emplace(*gesture_truth_, fps);
+    }
     return true;
   }
 
@@ -364,6 +481,18 @@ public:
     t.perception = perception_.update(t.frame, t.out.tracked);
     intents_seen_ += t.perception.intents.size();
     perception_log_.write(counters_.frames, t.perception);
+    if (t.perception.count)
+    {
+      last_count_ = *t.perception.count;
+    }
+    if (const auto people = people_truth_.find(counters_.frames); people != people_truth_.end())
+    {
+      people_eval_.add(people->second, t.out.tracked, t.perception.owner_id);
+    }
+    if (gesture_eval_)
+    {
+      gesture_eval_->add(counters_.frames, t.perception.intents);
+    }
 
     t.gate = gate_.evaluate(t.out.velocity_cmd_body, t.out.pose, t.telemetry, drone_->capabilities(),
                             source_->now_s());
@@ -456,6 +585,29 @@ public:
   void set_ground_truth(std::map<uint64_t, af::GroundTruth> truth) { ground_truth_ = std::move(truth); }
   bool has_ground_truth() const { return !ground_truth_.empty(); }
   af::TrackingScore score() const { return evaluator_.score(); }
+
+  // Several people. Call before start().
+  void set_people_truth(af::PeopleTruthMap truth) { people_truth_ = std::move(truth); }
+  bool has_people_truth() const { return !people_truth_.empty(); }
+  // The count range is the last one the perception modules reported, scored at the end
+  af::MultiTrackScore people_score() const
+  {
+    af::MultiTrackEvaluator copy = people_eval_;
+    if (last_count_)
+    {
+      copy.set_count(*last_count_);
+    }
+    return copy.score();
+  }
+
+  // Gestures. Call before start(): the frame rate comes from the opened source.
+  void set_gesture_truth(std::vector<af::GestureWindow> windows) { gesture_truth_ = std::move(windows); }
+  bool has_gesture_truth() const { return gesture_truth_.has_value(); }
+  af::GestureScore gesture_score() const
+  {
+    return gesture_eval_ ? gesture_eval_->score() : af::GestureScore();
+  }
+
   const af::RecordingWriter& recorder() const { return recorder_; }
 
   af::Pipeline& pipeline() { return pipeline_; }
@@ -479,6 +631,12 @@ private:
   af::RecordingWriter recorder_;
   std::map<uint64_t, af::GroundTruth> ground_truth_; // by frame index; empty = no scoring
   af::TrackingEvaluator evaluator_;
+  double fallback_fps_{30.0};
+  af::PeopleTruthMap people_truth_; // empty = no scoring
+  af::MultiTrackEvaluator people_eval_;
+  std::optional<af::PeopleCount> last_count_;
+  std::optional<std::vector<af::GestureWindow>> gesture_truth_;
+  std::optional<af::GestureEvaluator> gesture_eval_;
   Counters counters_;
   LatencyStats detect_ms_;
   LatencyStats total_ms_;
@@ -525,32 +683,89 @@ std::string perception_report(const Engine& engine)
                      names, engine.intents_seen());
 }
 
+// The score blocks of every active evaluation, each starting with ",\n"
+std::string evaluation_report(const Engine& engine)
+{
+  std::string out;
+  if (engine.has_ground_truth())
+  {
+    out += ",\n  \"evaluation\": " + engine.score().json();
+  }
+  if (engine.has_people_truth())
+  {
+    out += ",\n  \"evaluation_people\": " + engine.people_score().json();
+  }
+  if (engine.has_gesture_truth())
+  {
+    out += ",\n  \"evaluation_gestures\": " + engine.gesture_score().json();
+  }
+  return out;
+}
+
+// The metrics of every active evaluation, by name (the names --gate accepts). Names are
+// unique across evaluations (checked by a unit test).
+std::map<std::string, double> evaluation_metrics(const Engine& engine)
+{
+  std::map<std::string, double> metrics;
+  if (engine.has_ground_truth())
+  {
+    metrics.merge(engine.score().metrics());
+  }
+  if (engine.has_people_truth())
+  {
+    metrics.merge(engine.people_score().metrics());
+  }
+  if (engine.has_gesture_truth())
+  {
+    metrics.merge(engine.gesture_score().metrics());
+  }
+  return metrics;
+}
+
+// Every metric name a gate may use with the evaluations these options turn on
+std::set<std::string> gateable_metrics(const Options& opt)
+{
+  std::set<std::string> names;
+  if (!opt.eval_path.empty())
+  {
+    names.merge(af::TrackingScore::metric_names());
+  }
+  if (!opt.eval_people_path.empty())
+  {
+    names.merge(af::MultiTrackScore::metric_names());
+  }
+  if (!opt.eval_gestures_path.empty())
+  {
+    names.merge(af::GestureScore::metric_names());
+  }
+  return names;
+}
+
 std::string build_report(Engine& engine, double wall_s)
 {
   const Counters& c = engine.counters();
   const double fps = wall_s > 0.0 ? static_cast<double>(c.frames) / wall_s : 0.0;
-  return fmt::format(
-      "{{\n"
-      "  \"version\": \"{}\",\n"
-      "  \"source\": \"{}\",\n"
-      "  \"detector\": \"{}\",\n"
-      "  \"frames\": {},\n"
-      "  \"frames_with_target\": {},\n"
-      "  \"frames_fresh_target\": {},\n"
-      "  \"frames_predicted\": {},\n"
-      "  \"frames_with_pose\": {},\n"
-      "  \"commands_sent_to_simulator\": {},\n"
-      "  \"failed_reads\": {},\n"
-      "  \"wall_time_s\": {:.3f},\n"
-      "  \"throughput_fps\": {:.2f},\n"
-      "  \"detect_ms\": {},\n"
-      "  \"pipeline_ms\": {}{}{}\n"
-      "}}",
-      AEROFORGE_VERSION, json_escape(engine.source().describe()), engine.pipeline().detector_name(), c.frames,
-      c.frames_with_target, c.frames_fresh_target, c.frames_predicted, c.frames_with_pose, c.commands_sent,
-      engine.source().failed_reads(), wall_s, fps, engine.detect_ms().json(), engine.total_ms().json(),
-      engine.has_ground_truth() ? ",\n  \"evaluation\": " + engine.score().json() : std::string(),
-      perception_report(engine));
+  return fmt::format("{{\n"
+                     "  \"version\": \"{}\",\n"
+                     "  \"source\": \"{}\",\n"
+                     "  \"detector\": \"{}\",\n"
+                     "  \"frames\": {},\n"
+                     "  \"frames_with_target\": {},\n"
+                     "  \"frames_fresh_target\": {},\n"
+                     "  \"frames_predicted\": {},\n"
+                     "  \"frames_with_pose\": {},\n"
+                     "  \"commands_sent_to_simulator\": {},\n"
+                     "  \"failed_reads\": {},\n"
+                     "  \"wall_time_s\": {:.3f},\n"
+                     "  \"throughput_fps\": {:.2f},\n"
+                     "  \"detect_ms\": {},\n"
+                     "  \"pipeline_ms\": {}{}{}\n"
+                     "}}",
+                     AEROFORGE_VERSION, json_escape(engine.source().describe()),
+                     engine.pipeline().detector_name(), c.frames, c.frames_with_target, c.frames_fresh_target,
+                     c.frames_predicted, c.frames_with_pose, c.commands_sent, engine.source().failed_reads(),
+                     wall_s, fps, engine.detect_ms().json(), engine.total_ms().json(),
+                     evaluation_report(engine), perception_report(engine));
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -613,6 +828,9 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
 
   const std::string report = build_report(engine, af::now_seconds() - start);
   std::printf("%s\n", report.c_str());
+  // Written out now, not at process exit: in Debug builds the report was sometimes lost
+  // (empty stdout, exit code 0) when it was left in the buffer until shutdown
+  std::fflush(stdout);
   if (!opt.report_path.empty())
   {
     std::ofstream f(opt.report_path, std::ios::out | std::ios::trunc);
@@ -643,6 +861,31 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
     {
       spdlog::error("Tracker success AUC {:.3f} is below the required {:.3f}", score.success_auc,
                     *opt.eval_min_auc);
+      return 3;
+    }
+  }
+  if (engine.has_people_truth() && engine.people_score().frames == 0)
+  {
+    spdlog::error("None of the processed frames has ground truth in '{}': nothing was scored",
+                  opt.eval_people_path);
+    return 3;
+  }
+
+  if (!opt.gates.empty())
+  {
+    const std::map<std::string, double> metrics = evaluation_metrics(engine);
+    bool failed = false;
+    for (const Gate& gate : opt.gates)
+    {
+      const std::string message = check_gate(gate, metrics);
+      if (!message.empty())
+      {
+        spdlog::error("{}", message);
+        failed = true;
+      }
+    }
+    if (failed)
+    {
       return 3;
     }
   }
@@ -1008,6 +1251,24 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
 
 } // namespace
 
+// True when the config has a person detector or any perception module (pose, owner lock,
+// people count, gestures all work on people).
+bool config_looks_for_people(const af::PipelineConfig& config)
+{
+  if (!config.perception.empty())
+  {
+    return true;
+  }
+  for (const auto& mod : config.modules)
+  {
+    if (mod.type == "person_yolox")
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 int main(int argc, char** argv)
 {
   // Logs go to stderr so that stdout carries only the headless JSON report
@@ -1045,6 +1306,45 @@ int main(int argc, char** argv)
       return 1;
     }
 
+    if (!opt.gates.empty())
+    {
+      if (!opt.headless)
+      {
+        spdlog::error("--gate needs --headless");
+        return 1;
+      }
+      const std::set<std::string> known = gateable_metrics(opt);
+      if (known.empty())
+      {
+        spdlog::error("--gate needs --eval, --eval-people or --eval-gestures");
+        return 1;
+      }
+      for (const Gate& gate : opt.gates)
+      {
+        if (known.count(gate.metric) == 0)
+        {
+          std::string names;
+          for (const std::string& name : known)
+          {
+            names += (names.empty() ? "" : ", ") + name;
+          }
+          spdlog::error("--gate: unknown metric '{}'. Known metrics: {}", gate.metric, names);
+          return 1;
+        }
+      }
+    }
+
+    if (!opt.eval_path.empty())
+    {
+      if (const char* tracker = multi_person_tracker(config))
+      {
+        spdlog::error("--eval scores one target, but this config has the multi-person tracker '{}': it would "
+                      "score an arbitrary person. Use --eval-people instead",
+                      tracker);
+        return 1;
+      }
+    }
+
     std::vector<af::RecordedEvent> events;
     if (opt.replay_events)
     {
@@ -1060,6 +1360,22 @@ int main(int argc, char** argv)
     if (!opt.eval_path.empty())
     {
       engine.set_ground_truth(af::load_ground_truth(opt.eval_path));
+    }
+    if (!opt.eval_people_path.empty())
+    {
+      engine.set_people_truth(af::load_people_truth(opt.eval_people_path));
+    }
+    if (!opt.eval_gestures_path.empty())
+    {
+      engine.set_gesture_truth(af::load_gesture_truth(opt.eval_gestures_path));
+    }
+    // A config that looks for people records people. Saving that video is the user's
+    // decision to state, not a default.
+    if (!opt.record_dir.empty() && !opt.record_consent && config_looks_for_people(config))
+    {
+      spdlog::error("--record with a config that detects or analyses people needs --record-consent: "
+                    "the recording keeps the full video of everyone in view");
+      return 1;
     }
     if (!engine.start())
     {

@@ -1,6 +1,7 @@
 # Architecture
 
-Describes the code as it is on 2026-11-29. For what works and what does not, see
+Describes the code as it is on 2026-11-30 (stage B scaffolding and modules are in the
+working tree, not yet merged). For what works and what does not, see
 `IMPLEMENTATION_STATUS.md`.
 
 ## One frame, start to finish
@@ -27,15 +28,18 @@ Any exception during startup is printed and the process exits with code 1.
 | Target | Sources | Role |
 |--------|---------|------|
 | `af_core` | `src/core`, `src/math`, `src/config`, `src/io`, `src/eval`, `src/dji/mock_drone.cpp` | types, time, PID and Kalman maths, frame helpers, config, frame sources, recording and replay, scoring against ground truth, simulator |
-| `af_vision` | `src/vision` | colour-blob and ArUco detectors |
-| `af_tracking` | `src/tracking` | native template tracker, learned TrackerVit tracker, Kalman smoother, optional PyTracking bridge and Norfair client |
+| `af_vision` | `src/vision` | colour-blob and ArUco detectors, person detector (`person_yolox`) |
+| `af_tracking` | `src/tracking` | native template tracker, learned TrackerVit tracker, Kalman smoother, native multi-person tracker (`bytetrack`), optional PyTracking bridge and Norfair client |
+| `af_perception` | `src/perception` | pose, owner lock, people count, arm gestures, keypoint replay, the module runner and the perception log |
 | `af_estimate` | `src/estimate` | size-based and ground-plane range |
 | `af_control` | `src/control`, `src/safety` | PID follow controller, `SafetyGate` |
 | `af_pipeline` | `src/pipeline` | builds the chain from a config and runs it |
 | `af_ui` | `src/ui` | GLFW + ImGui window (optional, `AEROFORGE_WITH_IMGUI`) |
 
 Dependencies point one way: `af_pipeline` → vision / tracking / estimate / control →
-`af_core`. `af_ui` is used only by the applications. Concrete module classes are private
+`af_core`. `af_perception` links `af_core` and `af_vision` only; it is not part of
+`af_pipeline`, and the application builds it beside the pipeline. `af_ui` is used only by
+the applications. Concrete module classes are private
 to their `.cpp` files; other code gets them through the factories in
 `include/aeroforge/modules.hpp`.
 
@@ -49,7 +53,10 @@ to their `.cpp` files; other code gets them through the factories in
 | `modules.hpp` | factories for every built-in module, `CameraIntrinsics` |
 | `io.hpp` | `IFrameSource`, `make_frame_source` |
 | `recording.hpp` | `RecordingWriter`, `Recording`, `load_recording`, `FrameRecord`, `RecordedEvent` |
-| `evaluation.hpp` | `GroundTruth`, `load_ground_truth`, `TrackingEvaluator`, `TrackingScore` |
+| `evaluation.hpp` | `GroundTruth`, `load_ground_truth`, `TrackingEvaluator`, `TrackingScore`; for several people `MultiTrackEvaluator`, `MultiTrackScore`, `load_people_truth`; for gestures `GestureEvaluator`, `GestureScore`, `load_gesture_truth` |
+| `perception.hpp` | `Keypoints`, `Intent`, `PeopleCount`, `PerceptionOutput`, `IPerceptionModule`, `Perception` (the runner), `PerceptionLog`, `require_intents_isolated`, `require_perception_order` |
+| `sha256.hpp` | `Sha256`, `sha256_file` (used to check model files) |
+| `assignment.hpp` | `solve_assignment`: minimum-cost matching (Hungarian), used by the multi-person tracker |
 | `pipeline.hpp` | `Pipeline`, `PipelineOutput`, `StageTimings` |
 | `safety.hpp` | `SafetyGate` |
 | `dji_iface.hpp` | `IDrone`, `DroneCapabilities`, `make_mock_drone` |
@@ -98,11 +105,30 @@ from the background inside the box (GrabCut); background pixels then count for l
 the template match, and a match must also have the object's colours. Without this a thin
 object (a finger, a pole) was lost to the background behind it. `colorball`: largest HSV blob.
 `aruco`: marker ids and corners through OpenCV's `objdetect` module. `pytracking`:
-optional, see below.
+optional, see below. `person_yolox`: people in every frame with YOLOX-s from OpenCV Zoo
+through `cv::dnn` (`src/vision/detector_person_yolox.cpp`). The frame is letterboxed to a
+square input (default 640), channels are swapped to RGB as the Zoo demos do, and only class
+0 (person) is kept, score = objectness x class score, then non-maximum suppression. The
+model file's SHA-256 is checked at start when the `sha256` parameter is given.
 
 **Tracker.** `kalman`: constant-velocity smoothing of the first detection's centroid, two
 independent 1-D filters, process noise `q·I` per step (not scaled by `dt`). `norfair`:
 optional, hands all detections to the Norfair Python service for id association, see below.
+`bytetrack`: native multi-person association after ByteTrack (`src/tracking/bytetrack_tracker.cpp`,
+matching by `solve_assignment`): constant-velocity Kalman prediction per box, high-score
+detections matched first, low-score ones only keep a track that was matched on the previous
+frame alive, a track needs `min_hits` (default 3) before it is output, and an unmatched track
+coasts as `Predicted` for up to `max_coast_s` (default 1.5 seconds; time, so the limit does not
+change with the frame rate).
+It returns every confirmed track, with ids that are not reused.
+
+`person_yolox` takes `detect_every: N` (default 1, at most 30; needs a tracker). The pipeline
+then runs the detector on one frame in N and calls `ITracker::advance(dt)` on the others:
+tracks move on their prediction and are output as `Predicted`, nothing is confirmed or counted
+as missed. `PipelineOutput::detector_ran` says which kind of frame it was. The detector still
+runs on the pipeline thread, so a detection frame takes as long as before, and the pose model
+runs only on measured (`Fresh`) tracks, so pose and gestures get no more frames than the
+detector does.
 
 **Estimators.** `size_based`: `Z = f·D / d`, needs the real object size.
 `ground_plane`: intersects the pixel ray with a flat ground plane using telemetry altitude
@@ -143,6 +169,70 @@ each frame's measured detection to `af::TrackingEvaluator`; the headless report 
 `evaluation` block. A `Predicted` detection counts as "not measured". Scoring is
 single-target. `apps/annotate/aeroforge-annotate.cpp` is a separate ImGui tool that writes
 the ground-truth file; it needs `AEROFORGE_WITH_IMGUI`.
+
+## Perception layer (stage B)
+
+Things that need the frame and all tracks (pose, owner lock, count, gestures) do not fit the
+single-target chain, so they live in `af_perception` and run beside it. `Engine` in
+`apps/track/aeroforge-track.cpp` calls `perception_.update(frame, t.out.tracked)` after
+`pipeline_.step()`. What `Perception` produces (`PerceptionOutput`) is written to the
+perception log, scored when ground truth is given, and counted in the headless report. It is
+never passed to `Pipeline`, `SafetyGate` or the simulator.
+
+Modules are listed under `pipeline.perception:` in the config and run in that order. Each
+reads the frame, the tracked detections (entries with id below 0 are ignored) and what
+earlier modules wrote into `PerceptionOutput`:
+
+| Type | Writes | Notes |
+|------|--------|-------|
+| `pose_rtmpose` | `keypoints` by track id | 17 COCO points, a top-down model on each tracked box. `model: mediapipe_pose` (the default, fetched) or `rtmpose` (manual download, weights licence not stated). At most `max_people` per frame, the owner first, the others in rotation |
+| `owner_aruco` | `owner_id`, `owner_validity` | the track whose box contains the owner's tag (smallest such box); kept for `hold_s` (3 s) after the tag was last seen |
+| `people_count` | `count` | a range `[low, high]` from track ids and boxes; never sees pixels |
+| `gesture_arm` | `intents` | recall, confirm, point left, point right, from keypoints |
+| `keypoint_replay` | `keypoints`, `owner_id` | reads them from a perception log instead of running a model |
+
+Module order is checked when `Perception` is built (`require_perception_order`): the owner
+lock must come before the pose model and before `keypoint_replay`; `gesture_arm` needs
+`pose_rtmpose` or `keypoint_replay` before it, and `owner_aruco` before it unless
+`require_owner: false`; `pose_rtmpose` and `keypoint_replay` cannot both be listed. A wrong
+order is an error that names the module, because it would otherwise run and do nothing.
+
+`gesture_arm` needs a pose held for `hold_s` (1 s; recall 0.7 s). Confirm and point are
+accepted only from the owner, and only when the tag was seen on that track within 0.3 s
+(`owner_fresh_grace_s`). A point also needs that person's confirm within `confirm_timeout_s`
+(5 s). Recall is accepted from anyone tracked and is never delayed by the quiet time after
+another intent.
+
+**Isolation of intents from control.** Gestures produce `Intent` records and nothing consumes
+them. This is enforced in four places, none of them proof on its own:
+
+1. `require_intents_isolated()` throws when the config has an intent-producing perception
+   module (`gesture_*`, `voice_*`, or marked in `perception_types()`) and the pipeline has a
+   controller. `Perception`'s constructor calls it, so no caller can skip it.
+2. Perception modules are never given a drone, a gate or a pipeline.
+3. `CMakeLists.txt` fails the configure when `af_perception` links `af_control` or
+   `af_pipeline`, or when a file in `src/perception` or `perception.hpp` includes
+   `safety.hpp`, `dji_iface.hpp` or `pipeline.hpp`. These are tripwires: every library is
+   static and shares one include directory, so they catch the obvious ways of undoing the
+   rule and nothing more.
+4. A smoke test (`smoke.intents_never_with_controller`) runs the real executable on a config
+   that breaks rule 1 and expects the refusal.
+
+The headless report's `"intents_to_control": 0` is a constant written by the application, not
+a measurement.
+
+**Perception log.** With `--record <dir>` and at least one perception module,
+`<dir>/perception.jsonl` gets one line per frame: track ids and boxes, keypoints, owner, count
+and intents. It holds no image data and is never overwritten (an existing file is an error).
+`keypoint_replay` reads this format.
+
+**Model files.** Models are not in the repository, except the 715 KB VitTrack file. Each has
+a manifest `models/<id>.json` (file, url, SHA-256, size, licence, source). `cmake -P
+tools/fetch_models.cmake` downloads the files it can, checks the SHA-256 and the size, and
+never overwrites or deletes an existing file; `-DCHECK_ONLY=ON` only verifies. `person_yolox`
+and `pose_rtmpose` check the file against their `sha256` parameter when it is given and refuse
+to load on a mismatch. The `vit` tracker does not check yet (`TECHNICAL_DEBT.md` 1.21).
+RTMPose is distributed only inside a zip and has no manifest: it is a manual install.
 
 ## Why there are no worker threads
 

@@ -51,6 +51,9 @@ struct ITargetTracker : IDetector
 struct ITracker : IProcessor
 {
   virtual std::vector<Detection> update(double dt, const std::vector<Detection>& detections) = 0;
+  // The update for a frame on which the detector was not run (detection every few frames,
+  // see Pipeline). Unless a tracker knows better, that is a frame with nothing detected.
+  virtual std::vector<Detection> advance(double dt) { return update(dt, {}); }
   // Forget all track state (new target selected, source restarted).
   virtual void reset() {}
 };

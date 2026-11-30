@@ -77,27 +77,59 @@ TEST_CASE("Perception with no modules does nothing", "[perception]")
   perception.reset();
 }
 
-TEST_CASE("Unknown and unfinished perception modules fail with a clear message", "[perception][failure]")
+TEST_CASE("An unknown perception module fails with a clear message", "[perception][failure]")
 {
   REQUIRE_THROWS_WITH(af::Perception(config_with("  perception:\n    - type: telepathy\n"), false),
                       ContainsSubstring("telepathy") && ContainsSubstring("unknown type") &&
                           ContainsSubstring("people_count"));
-
-  // Placeholders until their milestones land: configuring one must say so, not half-work
-  for (const char* type : {"pose_rtmpose", "owner_aruco", "people_count", "gesture_arm", "keypoint_replay"})
-  {
-    const std::string yaml = std::string("  perception:\n    - type: ") + type + "\n";
-    REQUIRE_THROWS_WITH(af::Perception(config_with(yaml), false),
-                        ContainsSubstring(type) && ContainsSubstring("not implemented yet"));
-  }
 }
 
-TEST_CASE("The planned detector and tracker types are known but not implemented", "[perception][failure]")
+TEST_CASE("A module order that cannot work is refused", "[perception][config]")
 {
-  REQUIRE_THROWS_WITH(af::Pipeline(config_with("", "  modules:\n    - type: person_yolox\n")),
-                      ContainsSubstring("person_yolox") && ContainsSubstring("not implemented yet"));
-  REQUIRE_THROWS_WITH(af::Pipeline(config_with("", "  modules:\n    - type: bytetrack\n")),
-                      ContainsSubstring("bytetrack") && ContainsSubstring("not implemented yet"));
+  const auto order = [](const std::string& types_yaml)
+  { return config_with("  perception:\n" + types_yaml); };
+  const std::string replay = "    - type: keypoint_replay\n      params:\n        path: unused.jsonl\n";
+  const std::string pose = "    - type: pose_rtmpose\n";
+  const std::string owner = "    - type: owner_aruco\n      params:\n        marker_id: 0\n";
+  const std::string gestures = "    - type: gesture_arm\n";
+  const std::string gestures_anyone =
+      "    - type: gesture_arm\n      params:\n        require_owner: false\n";
+
+  SECTION("the working orders pass")
+  {
+    REQUIRE_NOTHROW(af::require_perception_order(order("")));
+    REQUIRE_NOTHROW(
+        af::require_perception_order(order(owner + pose + "    - type: people_count\n" + gestures)));
+    REQUIRE_NOTHROW(af::require_perception_order(order(pose + gestures_anyone)));
+    REQUIRE_NOTHROW(af::require_perception_order(order(replay + gestures)));
+    REQUIRE_NOTHROW(af::require_perception_order(order(replay + owner + gestures)));
+  }
+
+  SECTION("gestures need keypoints listed before them")
+  {
+    REQUIRE_THROWS_WITH(af::require_perception_order(order(owner + gestures + pose)),
+                        ContainsSubstring("gesture_arm") && ContainsSubstring("needs keypoints"));
+  }
+
+  SECTION("gestures that require the owner need an owner source before them")
+  {
+    REQUIRE_THROWS_WITH(af::require_perception_order(order(pose + gestures)),
+                        ContainsSubstring("needs an owner"));
+  }
+
+  SECTION("the owner lock goes before the pose model")
+  {
+    REQUIRE_THROWS_WITH(af::require_perception_order(order(pose + owner + gestures)),
+                        ContainsSubstring("owner_aruco") && ContainsSubstring("before pose_rtmpose"));
+  }
+
+  SECTION("two keypoint sources are refused, and a replay never follows the owner lock")
+  {
+    REQUIRE_THROWS_WITH(af::require_perception_order(order(pose + replay)), ContainsSubstring("both write"));
+    REQUIRE_THROWS_WITH(af::require_perception_order(order(replay + pose)), ContainsSubstring("both write"));
+    REQUIRE_THROWS_WITH(af::require_perception_order(order(owner + replay)),
+                        ContainsSubstring("before owner_aruco"));
+  }
 }
 
 TEST_CASE("Intents are kept away from control", "[perception][safety]")
@@ -138,8 +170,9 @@ TEST_CASE("Intents are kept away from control", "[perception][safety]")
   {
     const auto c = config_with("  perception:\n    - type: gesture_arm\n      name: arms\n", kController);
     REQUIRE_THROWS_WITH(af::Perception(c, true), ContainsSubstring("produces intents"));
-    // Without a controller the check passes and the placeholder is what stops it
-    REQUIRE_THROWS_WITH(af::Perception(c, false), ContainsSubstring("not implemented yet"));
+    // Without a controller that check passes; this config then fails the order check,
+    // because gestures have nothing to read
+    REQUIRE_THROWS_WITH(af::Perception(c, false), ContainsSubstring("needs keypoints"));
   }
 
   SECTION("perception that produces no intents may run beside a controller")

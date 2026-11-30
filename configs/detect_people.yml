@@ -1,0 +1,34 @@
+# Finds people in each frame with YOLOX-s (OpenCV Zoo) through OpenCV dnn, CPU only.
+# Detection only: no tracker, no estimator and no controller. configs/track_people.yml adds
+# the tracker and the perception modules.
+#
+# The model is not in the repository. Fetch it first, from the repository root:
+#   cmake -P tools/fetch_models.cmake
+# and run from the repository root so that model_path resolves.
+pipeline:
+  input:
+    type: webcam        # webcam | file | stream
+    device: 0
+    # path: recordings/flight.mp4   # required for type: file / stream
+    size:
+      width: 1280
+      height: 720
+      fps: 30
+
+  modules:
+    - name: detector
+      type: person_yolox
+      params:
+        model_path: models/object_detection_yolox_2022nov.onnx
+        # Checked when the detector starts; must match models/yolox_s.json
+        sha256: c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063
+        input_size: 640        # network input side in pixels, a multiple of 32
+        score_threshold: 0.4   # objectness x person score; lower finds more, with more false boxes
+        nms_threshold: 0.45    # boxes overlapping more than this (IoU) are merged
+        max_detections: 50
+
+  sinks:
+    - type: hud
+      params:
+        draw_bbox: true
+        show_fps: true

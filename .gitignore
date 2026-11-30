@@ -72,3 +72,6 @@ tracking_performance.csv
 
 # Recordings made with --record
 recordings/
+
+# Ground truth and fixtures used by tests are kept (run logs with the same extension are not)
+!tests/**/*.jsonl

@@ -106,6 +106,7 @@ add_library(af_core STATIC
 
   # Evaluation
   src/eval/evaluation.cpp
+  src/eval/evaluation_multi.cpp
 
   # Mock drone
   src/dji/mock_drone.cpp
@@ -303,6 +304,7 @@ foreach(_forbidden af_control af_pipeline)
 endforeach()
 file(GLOB _af_perception_sources CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/perception/*.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/perception/*.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/aeroforge/perception.hpp")
 foreach(_source IN LISTS _af_perception_sources)
   file(STRINGS "${_source}" _forbidden_includes

@@ -1,0 +1,65 @@
+# People on a webcam: detect, track several at once, lock onto the owner by a worn ArUco
+# tag, read body pose, count people and read arm gestures. CPU only, no drone, and no
+# controller: gestures produce intents that are logged and scored, nothing else. A config
+# that adds a controller to this one is refused.
+#
+# The models are not in the repository. Fetch them first, from the repository root:
+#   cmake -P tools/fetch_models.cmake
+# and run from the repository root so that the model paths resolve.
+#
+# Measured so far on stills and synthetic data only (docs/IMPLEMENTATION_STATUS.md). The
+# detector takes about 200 ms per frame on a desktop CPU.
+pipeline:
+  input:
+    type: webcam        # webcam | file | stream
+    device: 0
+    # path: recordings/walk1   # required for type: file / stream
+    size:
+      width: 1280
+      height: 720
+      fps: 30
+
+  modules:
+    - name: detector
+      type: person_yolox
+      params:
+        model_path: models/object_detection_yolox_2022nov.onnx
+        sha256: c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063
+        score_threshold: 0.4
+        # detect_every: 3   # run the detector on one frame in 3; the tracker predicts the
+        #                   # boxes in between (needs the tracker below). Pose and gestures
+        #                   # still run only on the frames with a detection.
+
+    - name: tracker
+      type: bytetrack
+      # params:
+      #   max_coast_s: 1.5   # how long a person may go undetected and keep the same id
+
+  # Order matters and is checked: the owner lock before pose, pose before gestures.
+  perception:
+    - name: owner
+      type: owner_aruco
+      params:
+        dict_id: 0          # cv::aruco DICT_4X4_50
+        marker_id: 0        # the tag the owner wears
+
+    - name: pose
+      type: pose_rtmpose
+      params:
+        model: mediapipe_pose   # the default
+        model_path: models/pose_estimation_mediapipe_2023mar.onnx
+        max_people: 3
+
+    - name: count
+      type: people_count
+
+    - name: gestures
+      type: gesture_arm
+      # params:
+      #   require_owner: false   # without a tag: anyone may confirm and point
+
+  sinks:
+    - type: hud
+      params:
+        draw_bbox: true
+        show_fps: true

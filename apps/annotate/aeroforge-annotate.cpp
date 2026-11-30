@@ -8,6 +8,25 @@
 //
 // Keys: Right/D next, Left/A previous, Shift = 10 frames, drag = set box, X = target absent,
 //       Delete = clear, C = copy previous box and advance, S = save, Esc = save and quit.
+//
+//   aeroforge-annotate --people <recording-dir | video-file> [--out <people.jsonl>]
+//
+// Several people per frame, each with an id (format of af::load_people_truth). Default output:
+// <recording-dir>/people.jsonl, or <video-file>.people.jsonl.
+// Keys: navigation as above. N = new id (becomes active), 1-9 or Tab = choose the active id,
+//       drag = draw the active id's box on this frame, C = copy all boxes from the previous
+//       annotated frame and advance, Delete = remove the active id's box from this frame,
+//       X = nobody visible on this frame, Backspace = clear this frame's annotation,
+//       O = the active id is the owner from this frame onward, I = interpolate the active id
+//       between its previous box and this one, S = save, Esc = save and quit.
+//
+//   aeroforge-annotate --gestures <recording-dir | video-file> [--out <gestures.jsonl>]
+//
+// Windows of frames in which a gesture is made (format of af::load_gesture_truth). Default
+// output: <recording-dir>/gestures.jsonl, or <video-file>.gestures.jsonl.
+// Keys: navigation as above. 1-4 = gesture label (recall, confirm, point_left, point_right),
+//       [ = window starts at this frame, ] = window ends at this frame (and is added),
+//       Backspace = delete the window(s) under this frame, S = save, Esc = save and quit.
 
 #include "aeroforge/core.hpp"
 #include "aeroforge/evaluation.hpp"
@@ -16,6 +35,7 @@
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +47,7 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -46,17 +67,30 @@ constexpr double kRepeatEvery = 0.04;
 // Command line and input
 // ──────────────────────────────────────────────────────────────────────────
 
+enum class Mode
+{
+  Box,      // one target box per frame (the original mode)
+  People,   // several boxes with ids, and the owner
+  Gestures, // windows of frames with a gesture label
+};
+
 struct Options
 {
   std::string input;
   std::string out;
+  Mode mode{Mode::Box};
 };
 
 void print_usage()
 {
-  std::fprintf(stderr, "Usage: aeroforge-annotate <recording-dir | video-file> [--out <groundtruth.jsonl>]\n"
-                       "  Default output: <recording-dir>/groundtruth.jsonl, or "
-                       "<video-file>.groundtruth.jsonl\n");
+  std::fprintf(stderr,
+               "Usage: aeroforge-annotate [--people | --gestures] <recording-dir | video-file> "
+               "[--out <file.jsonl>]\n"
+               "  Default output: <recording-dir>/groundtruth.jsonl, or <video-file>.groundtruth.jsonl\n"
+               "  --people:   several people with ids and the owner; <recording-dir>/people.jsonl, or "
+               "<video-file>.people.jsonl\n"
+               "  --gestures: windows of frames with a gesture; <recording-dir>/gestures.jsonl, or "
+               "<video-file>.gestures.jsonl\n");
 }
 
 bool parse_args(int argc, char** argv, Options& opt)
@@ -72,6 +106,16 @@ bool parse_args(int argc, char** argv, Options& opt)
         return false;
       }
       opt.out = argv[++i];
+    }
+    else if (arg == "--people" || arg == "--gestures")
+    {
+      const Mode wanted = arg == "--people" ? Mode::People : Mode::Gestures;
+      if (opt.mode != Mode::Box && opt.mode != wanted)
+      {
+        std::fprintf(stderr, "error: --people and --gestures cannot be used together\n");
+        return false;
+      }
+      opt.mode = wanted;
     }
     else if (arg == "-h" || arg == "--help")
     {
@@ -99,6 +143,8 @@ struct Input
 {
   std::string video_path;
   fs::path default_out;
+  fs::path default_people_out;
+  fs::path default_gestures_out;
   int recorded_frames{0}; // frames.jsonl entries; 0 for a plain video
 };
 
@@ -124,12 +170,16 @@ bool resolve_input(const std::string& path, Input& in, std::string& error)
       return false;
     }
     in.default_out = fs::path(path) / "groundtruth.jsonl";
+    in.default_people_out = fs::path(path) / "people.jsonl";
+    in.default_gestures_out = fs::path(path) / "gestures.jsonl";
     return true;
   }
   if (fs::is_regular_file(path, ec))
   {
     in.video_path = path;
     in.default_out = fs::path(path + ".groundtruth.jsonl");
+    in.default_people_out = fs::path(path + ".people.jsonl");
+    in.default_gestures_out = fs::path(path + ".gestures.jsonl");
     return true;
   }
   error = "'" + path + "' does not exist";
@@ -607,6 +657,669 @@ int run(const Options& opt)
   return 0;
 }
 
+// ──────────────────────────────────────────────────────────────────────────
+// Shared by --people and --gestures
+// ──────────────────────────────────────────────────────────────────────────
+
+// The clip behind a session: frame access plus the frame the cursor is on
+struct Clip
+{
+  Input input;
+  FrameReader reader;
+  int total{0};
+  int index{0};
+  cv::Mat current;
+};
+
+bool open_clip(const std::string& path, Clip& clip, std::string& error)
+{
+  if (!resolve_input(path, clip.input, error))
+  {
+    return false;
+  }
+  if (!clip.reader.open(clip.input.video_path))
+  {
+    error = "cannot open video '" + clip.input.video_path + "'";
+    return false;
+  }
+  clip.total = clip.reader.frame_count();
+  if (clip.input.recorded_frames > 0)
+  {
+    clip.total =
+        clip.total > 0 ? std::min(clip.total, clip.input.recorded_frames) : clip.input.recorded_frames;
+  }
+  if (clip.total <= 0 || !clip.reader.read(0, clip.current))
+  {
+    error = "'" + clip.input.video_path + "' has no frames";
+    return false;
+  }
+  clip.index = 0;
+  return true;
+}
+
+void go_to(Clip& clip, int target, std::string& status)
+{
+  target = std::clamp(target, 0, clip.total - 1);
+  if (target == clip.index)
+  {
+    return;
+  }
+  if (clip.reader.read(target, clip.current))
+  {
+    clip.index = target;
+  }
+  else
+  {
+    status = "Cannot read frame " + std::to_string(target);
+  }
+}
+
+// Left/Right or A/D, Shift = 10 frames, held keys repeat
+void navigate(Clip& clip, KeyEvents& keys, const af::HUD& hud, std::string& status)
+{
+  const bool shift = hud.is_key_down(GLFW_KEY_LEFT_SHIFT) || hud.is_key_down(GLFW_KEY_RIGHT_SHIFT);
+  const int step = shift ? kJumpFrames : 1;
+  if (keys.repeated(GLFW_KEY_RIGHT) || keys.repeated(GLFW_KEY_D))
+  {
+    go_to(clip, clip.index + step, status);
+  }
+  else if (keys.repeated(GLFW_KEY_LEFT) || keys.repeated(GLFW_KEY_A))
+  {
+    go_to(clip, clip.index - step, status);
+  }
+}
+
+// Follows a mouse drag over the image; returns the box when a drag of a usable size ends
+std::optional<cv::Rect> poll_drag(Drag& drag, const ImVec2& origin, const cv::Size& size, std::string& status)
+{
+  cv::Point mouse;
+  bool inside = false;
+  if (!mouse_in_image(origin, size, mouse, inside))
+  {
+    if (drag.active && !ImGui::IsMouseDown(0))
+    {
+      drag.active = false;
+    }
+    return std::nullopt;
+  }
+  if (inside && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(0))
+  {
+    drag.active = true;
+    drag.start = mouse;
+    drag.end = mouse;
+  }
+  else if (drag.active && ImGui::IsMouseDown(0))
+  {
+    drag.end = mouse;
+  }
+  if (drag.active && ImGui::IsMouseReleased(0))
+  {
+    drag.active = false;
+    drag.end = mouse;
+    const cv::Rect box(std::min(drag.start.x, drag.end.x), std::min(drag.start.y, drag.end.y),
+                       std::abs(drag.end.x - drag.start.x), std::abs(drag.end.y - drag.start.y));
+    if (box.width >= kMinBoxSide && box.height >= kMinBoxSide)
+    {
+      return box;
+    }
+    status = "Drag ignored (smaller than 4 px)";
+  }
+  return std::nullopt;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// --people: several boxes with ids per frame
+// ──────────────────────────────────────────────────────────────────────────
+
+cv::Scalar color_for_id(int id)
+{
+  static const std::array<cv::Scalar, 8> palette = {
+      cv::Scalar(0, 255, 0),   cv::Scalar(255, 128, 0), cv::Scalar(0, 128, 255),   cv::Scalar(255, 0, 255),
+      cv::Scalar(255, 255, 0), cv::Scalar(0, 0, 255),   cv::Scalar(128, 255, 128), cv::Scalar(255, 128, 255)};
+  return palette[static_cast<size_t>(id) % palette.size()];
+}
+
+void draw_people_overlay(cv::Mat& img, const af::PeopleTruthMap& ann, uint64_t index, int active_id,
+                         const Drag& drag)
+{
+  const auto current = ann.find(index);
+  if (current == ann.end())
+  {
+    if (const auto prev = af::previous_people_frame(ann, index))
+    {
+      const cv::Scalar grey(160, 160, 160);
+      for (const af::PersonTruth& p : ann.at(*prev).people)
+      {
+        cv::rectangle(img, to_rect(p.box), grey, 1);
+      }
+      cv::putText(img, "from #" + std::to_string(*prev), cv::Point(10, 24), cv::FONT_HERSHEY_SIMPLEX, 0.6,
+                  grey, 1, cv::LINE_AA);
+    }
+  }
+  else
+  {
+    if (current->second.people.empty())
+    {
+      cv::putText(img, "NOBODY", cv::Point(20, 56), cv::FONT_HERSHEY_SIMPLEX, 1.4, cv::Scalar(0, 0, 255), 3,
+                  cv::LINE_AA);
+    }
+    for (const af::PersonTruth& p : current->second.people)
+    {
+      const cv::Rect box = to_rect(p.box);
+      const cv::Scalar color = color_for_id(p.id);
+      cv::rectangle(img, box, color, p.id == active_id ? 3 : 1);
+      const bool owner = current->second.owner == p.id;
+      cv::putText(img, "id " + std::to_string(p.id) + (owner ? " OWNER" : ""),
+                  cv::Point(box.x, std::max(14, box.y - 4)), cv::FONT_HERSHEY_SIMPLEX, 0.5, color, 1,
+                  cv::LINE_AA);
+    }
+  }
+  if (drag.active)
+  {
+    cv::rectangle(img, drag.start, drag.end, color_for_id(active_id), 1);
+  }
+}
+
+std::string describe_people(const af::PeopleTruthMap& ann, uint64_t index)
+{
+  const auto it = ann.find(index);
+  if (it == ann.end())
+  {
+    return "no annotation";
+  }
+  if (it->second.people.empty())
+  {
+    return "nobody visible";
+  }
+  std::string text = "ids";
+  for (const af::PersonTruth& p : it->second.people)
+  {
+    text += " " + std::to_string(p.id);
+  }
+  text += it->second.owner ? ", owner " + std::to_string(*it->second.owner) : ", owner not visible";
+  return text;
+}
+
+// The ids in the file plus `active`, so Tab can reach an id that has no box yet
+int next_id_after(const af::PeopleTruthMap& ann, int active)
+{
+  std::set<int> ids = {active};
+  for (const auto& entry : ann)
+  {
+    for (const af::PersonTruth& p : entry.second.people)
+    {
+      ids.insert(p.id);
+    }
+  }
+  const auto next = ids.upper_bound(active);
+  return next != ids.end() ? *next : *ids.begin();
+}
+
+int run_people(const Options& opt)
+{
+  Clip clip;
+  std::string error;
+  if (!open_clip(opt.input, clip, error))
+  {
+    std::fprintf(stderr, "error: %s\n", error.c_str());
+    return 1;
+  }
+
+  const fs::path out_path = opt.out.empty() ? clip.input.default_people_out : fs::path(opt.out);
+  af::PeopleTruthMap ann;
+  std::error_code ec;
+  if (fs::exists(out_path, ec))
+  {
+    try
+    {
+      ann = af::load_people_truth(out_path.string());
+    }
+    catch (const std::exception& e)
+    {
+      std::fprintf(stderr, "error: cannot continue from %s: %s\n", out_path.string().c_str(), e.what());
+      return 1;
+    }
+    std::printf("Continuing %s (%zu annotated frames)\n", out_path.string().c_str(), ann.size());
+  }
+
+  const cv::Size image_size = clip.current.size();
+  const float img_w = static_cast<float>(image_size.width);
+  const float img_h = static_cast<float>(image_size.height);
+
+  af::HUD hud{af::HUDConfig{}};
+  if (!hud.init(image_size.width + 40, image_size.height + 290, "AeroForge-Annotate (people)"))
+  {
+    std::fprintf(stderr, "error: cannot open a window\n");
+    return 1;
+  }
+
+  KeyEvents keys(hud);
+  Drag drag;
+  int active_id = af::next_free_person_id(ann) - 1; // the highest id in the file, or 0 for an empty one
+  if (active_id < 1)
+  {
+    active_id = 1;
+  }
+  int next_new_id = af::next_free_person_id(ann);
+  bool dirty = false;
+  std::string status = "Drag on the image to draw the active id's box. N = new id";
+
+  const auto save = [&]() -> bool
+  {
+    try
+    {
+      af::save_people_truth(ann, out_path.string());
+    }
+    catch (const std::exception& e)
+    {
+      status = std::string("SAVE FAILED: ") + e.what();
+      std::fprintf(stderr, "error: %s\n", e.what());
+      return false;
+    }
+    dirty = false;
+    status = "Saved " + std::to_string(ann.size()) + " frames";
+    return true;
+  };
+
+  const auto active_boxed_on = [&](uint64_t frame)
+  {
+    const auto it = ann.find(frame);
+    return it != ann.end() && std::any_of(it->second.people.begin(), it->second.people.end(),
+                                          [&](const af::PersonTruth& p) { return p.id == active_id; });
+  };
+
+  while (!hud.should_close())
+  {
+    hud.begin_frame();
+
+    if (hud.is_key_down(GLFW_KEY_ESCAPE))
+    {
+      break;
+    }
+    navigate(clip, keys, hud, status);
+
+    const uint64_t index = static_cast<uint64_t>(clip.index);
+
+    // Choosing the active id
+    if (keys.pressed(GLFW_KEY_N))
+    {
+      next_new_id = std::max(next_new_id, af::next_free_person_id(ann));
+      active_id = next_new_id++;
+      status = "New id " + std::to_string(active_id) + ": drag to draw its box";
+    }
+    if (keys.pressed(GLFW_KEY_TAB))
+    {
+      active_id = next_id_after(ann, active_id);
+    }
+    for (int digit = 1; digit <= 9; ++digit)
+    {
+      if (keys.pressed(GLFW_KEY_0 + digit))
+      {
+        active_id = digit;
+        next_new_id = std::max(next_new_id, digit + 1);
+      }
+    }
+
+    // Edits to this frame
+    if (keys.pressed(GLFW_KEY_X))
+    {
+      ann[index] = af::PeopleTruth();
+      dirty = true;
+      status = "Marked: nobody visible";
+    }
+    if (keys.pressed(GLFW_KEY_BACKSPACE) && ann.erase(index) > 0)
+    {
+      dirty = true;
+      status = "Cleared this frame";
+    }
+    if (keys.pressed(GLFW_KEY_DELETE))
+    {
+      if (af::remove_person(ann, active_id, index))
+      {
+        dirty = true;
+        status = "Removed id " + std::to_string(active_id) + " from this frame";
+      }
+      else
+      {
+        status = "Id " + std::to_string(active_id) + " has no box on this frame";
+      }
+    }
+    if (keys.pressed(GLFW_KEY_C))
+    {
+      if (const auto prev = af::previous_people_frame(ann, index))
+      {
+        af::copy_people_frame(ann, *prev, index);
+        dirty = true;
+        status = "Copied all boxes from frame " + std::to_string(*prev);
+        go_to(clip, clip.index + 1, status);
+      }
+      else
+      {
+        status = "No earlier frame with people to copy";
+      }
+    }
+    if (keys.pressed(GLFW_KEY_O))
+    {
+      if (active_boxed_on(index))
+      {
+        af::set_owner_from(ann, active_id, index);
+        dirty = true;
+        status =
+            "Id " + std::to_string(active_id) + " is the owner from frame " + std::to_string(index) + " on";
+      }
+      else
+      {
+        status = "Draw id " + std::to_string(active_id) + "'s box on this frame before marking the owner";
+      }
+    }
+    if (keys.pressed(GLFW_KEY_I))
+    {
+      const auto prev = af::previous_frame_with_person(ann, active_id, index);
+      if (!active_boxed_on(index) || !prev)
+      {
+        status = "Interpolation needs id " + std::to_string(active_id) +
+                 " boxed on an earlier frame and on this one";
+      }
+      else if (index - *prev < 2)
+      {
+        status = "Nothing between frame " + std::to_string(*prev) + " and this one";
+      }
+      else
+      {
+        const size_t filled = af::interpolate_person(ann, active_id, *prev, index);
+        dirty = true;
+        status =
+            "Interpolated id " + std::to_string(active_id) + " over " + std::to_string(filled) + " frames";
+      }
+    }
+    if (keys.pressed(GLFW_KEY_S))
+    {
+      save();
+    }
+
+    // ── Frame view ──
+    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(img_w + 20.0f, img_h + 270.0f), ImGuiCond_Always);
+    ImGui::Begin("Camera Feed", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+
+    const ImVec2 img_pos = ImGui::GetCursorScreenPos();
+    {
+      af::Frame shown;
+      shown.img = clip.current.clone();
+      draw_people_overlay(shown.img, ann, static_cast<uint64_t>(clip.index), active_id, drag);
+      hud.render_frame(shown);
+    }
+
+    if (const auto box = poll_drag(drag, img_pos, image_size, status))
+    {
+      af::set_person_box(ann, active_id, static_cast<uint64_t>(clip.index), cv::Rect2f(*box));
+      dirty = true;
+      status = "Box set for id " + std::to_string(active_id);
+    }
+
+    ImGui::Text("Frame %d / %d   (index %d of 0..%d)", clip.index + 1, clip.total, clip.index,
+                clip.total - 1);
+    ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Active id: %d", active_id);
+    ImGui::Text("This frame: %s", describe_people(ann, static_cast<uint64_t>(clip.index)).c_str());
+    ImGui::Text("Annotated: %zu of %d frames%s", ann.size(), clip.total, dirty ? "   [unsaved]" : "");
+    ImGui::Text("File: %s", out_path.string().c_str());
+    ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "%s", status.c_str());
+    ImGui::Text("Left/Right or A/D: step (Shift: 10)   Drag: draw active id's box");
+    ImGui::Text("N: new id   1-9 or Tab: choose id   Delete: remove active id here");
+    ImGui::Text(
+        "C: copy all boxes from previous frame and advance   X: nobody visible   Backspace: clear frame");
+    ImGui::Text("O: active id is owner from here on   I: interpolate active id from its previous box");
+    ImGui::Text("S: save   Esc: save and quit");
+    ImGui::End();
+
+    hud.end_frame();
+  }
+
+  if (dirty && !save())
+  {
+    return 1;
+  }
+  std::printf("%zu annotated frames in %s\n", ann.size(), out_path.string().c_str());
+  return 0;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// --gestures: windows of frames with a gesture label
+// ──────────────────────────────────────────────────────────────────────────
+
+constexpr std::array<af::IntentKind, 4> kGestureKeys = {
+    af::IntentKind::Recall, af::IntentKind::Confirm, af::IntentKind::PointLeft, af::IntentKind::PointRight};
+
+cv::Scalar color_for_gesture(af::IntentKind kind)
+{
+  switch (kind)
+  {
+    case af::IntentKind::Recall:
+      return cv::Scalar(0, 0, 255);
+    case af::IntentKind::Confirm:
+      return cv::Scalar(0, 200, 0);
+    case af::IntentKind::PointLeft:
+      return cv::Scalar(255, 160, 0);
+    case af::IntentKind::PointRight:
+      return cv::Scalar(255, 0, 200);
+  }
+  return cv::Scalar(255, 255, 255);
+}
+
+// A strip along the bottom of the picture: every window, the cursor and a pending start
+void draw_gesture_overlay(cv::Mat& img, const std::vector<af::GestureWindow>& windows, int total, int index,
+                          std::optional<uint64_t> pending_start, af::IntentKind label)
+{
+  const int strip = 16;
+  const int y0 = img.rows - strip;
+  const auto x_of = [&](uint64_t frame)
+  { return static_cast<int>(static_cast<double>(frame) * img.cols / std::max(1, total)); };
+
+  cv::rectangle(img, cv::Rect(0, y0, img.cols, strip), cv::Scalar(40, 40, 40), cv::FILLED);
+  for (const af::GestureWindow& w : windows)
+  {
+    cv::rectangle(img, cv::Rect(x_of(w.start), y0, std::max(2, x_of(w.end + 1) - x_of(w.start)), strip),
+                  color_for_gesture(w.kind), cv::FILLED);
+  }
+  if (pending_start)
+  {
+    cv::line(img, cv::Point(x_of(*pending_start), y0 - 6), cv::Point(x_of(*pending_start), img.rows),
+             cv::Scalar(0, 255, 255), 2);
+  }
+  cv::line(img, cv::Point(x_of(static_cast<uint64_t>(index)), y0 - 6),
+           cv::Point(x_of(static_cast<uint64_t>(index)), img.rows), cv::Scalar(255, 255, 255), 2);
+
+  cv::putText(img, std::string("label: ") + af::gesture_name(label), cv::Point(10, 24),
+              cv::FONT_HERSHEY_SIMPLEX, 0.6, color_for_gesture(label), 2, cv::LINE_AA);
+  int line = 0;
+  for (const af::GestureWindow& w : windows)
+  {
+    if (w.start <= static_cast<uint64_t>(index) && static_cast<uint64_t>(index) <= w.end)
+    {
+      cv::putText(img, std::string("IN WINDOW: ") + af::gesture_name(w.kind), cv::Point(10, 56 + 30 * line),
+                  cv::FONT_HERSHEY_SIMPLEX, 0.9, color_for_gesture(w.kind), 2, cv::LINE_AA);
+      ++line;
+    }
+  }
+}
+
+int run_gestures(const Options& opt)
+{
+  Clip clip;
+  std::string error;
+  if (!open_clip(opt.input, clip, error))
+  {
+    std::fprintf(stderr, "error: %s\n", error.c_str());
+    return 1;
+  }
+
+  const fs::path out_path = opt.out.empty() ? clip.input.default_gestures_out : fs::path(opt.out);
+  std::vector<af::GestureWindow> windows;
+  std::error_code ec;
+  if (fs::exists(out_path, ec))
+  {
+    try
+    {
+      windows = af::load_gesture_truth(out_path.string());
+    }
+    catch (const std::exception& e)
+    {
+      std::fprintf(stderr, "error: cannot continue from %s: %s\n", out_path.string().c_str(), e.what());
+      return 1;
+    }
+    std::printf("Continuing %s (%zu windows)\n", out_path.string().c_str(), windows.size());
+  }
+
+  const cv::Size image_size = clip.current.size();
+  const float img_w = static_cast<float>(image_size.width);
+  const float img_h = static_cast<float>(image_size.height);
+
+  af::HUD hud{af::HUDConfig{}};
+  if (!hud.init(image_size.width + 40, image_size.height + 250, "AeroForge-Annotate (gestures)"))
+  {
+    std::fprintf(stderr, "error: cannot open a window\n");
+    return 1;
+  }
+
+  KeyEvents keys(hud);
+  af::IntentKind label = af::IntentKind::Recall;
+  std::optional<uint64_t> pending_start;
+  bool dirty = false;
+  std::string status = "[ marks the start of a gesture, ] its end. 1-4 choose the label";
+
+  const auto save = [&]() -> bool
+  {
+    try
+    {
+      af::save_gesture_truth(windows, out_path.string());
+    }
+    catch (const std::exception& e)
+    {
+      status = std::string("SAVE FAILED: ") + e.what();
+      std::fprintf(stderr, "error: %s\n", e.what());
+      return false;
+    }
+    dirty = false;
+    status = "Saved " + std::to_string(windows.size()) + " windows";
+    return true;
+  };
+
+  while (!hud.should_close())
+  {
+    hud.begin_frame();
+
+    if (hud.is_key_down(GLFW_KEY_ESCAPE))
+    {
+      break;
+    }
+    navigate(clip, keys, hud, status);
+    const uint64_t index = static_cast<uint64_t>(clip.index);
+
+    for (size_t k = 0; k < kGestureKeys.size(); ++k)
+    {
+      if (keys.pressed(GLFW_KEY_1 + static_cast<int>(k)))
+      {
+        label = kGestureKeys[k];
+        status = std::string("Label: ") + af::gesture_name(label);
+      }
+    }
+    if (keys.pressed(GLFW_KEY_LEFT_BRACKET))
+    {
+      pending_start = index;
+      status = "Window starts at frame " + std::to_string(index) + ": go to its last frame and press ]";
+    }
+    if (keys.pressed(GLFW_KEY_RIGHT_BRACKET))
+    {
+      if (!pending_start)
+      {
+        status = "Press [ on the first frame of the gesture first";
+      }
+      else if (index < *pending_start)
+      {
+        status = "The end (frame " + std::to_string(index) + ") is before the start (frame " +
+                 std::to_string(*pending_start) + ")";
+      }
+      else
+      {
+        af::GestureWindow w;
+        w.start = *pending_start;
+        w.end = index;
+        w.kind = label;
+        af::add_gesture_window(windows, w);
+        pending_start.reset();
+        dirty = true;
+        status = std::string("Added ") + af::gesture_name(label) + " " + std::to_string(w.start) + " to " +
+                 std::to_string(w.end);
+      }
+    }
+    if (keys.pressed(GLFW_KEY_BACKSPACE))
+    {
+      const size_t removed = af::remove_gesture_windows_at(windows, index);
+      if (removed > 0)
+      {
+        dirty = true;
+        status = "Deleted " + std::to_string(removed) + " window(s) containing this frame";
+      }
+      else
+      {
+        status = "No window contains this frame";
+      }
+    }
+    if (keys.pressed(GLFW_KEY_S))
+    {
+      save();
+    }
+
+    // ── Frame view ──
+    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(img_w + 20.0f, img_h + 230.0f), ImGuiCond_Always);
+    ImGui::Begin("Camera Feed", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+    {
+      af::Frame shown;
+      shown.img = clip.current.clone();
+      draw_gesture_overlay(shown.img, windows, clip.total, clip.index, pending_start, label);
+      hud.render_frame(shown);
+    }
+
+    ImGui::Text("Frame %d / %d   (index %d of 0..%d)", clip.index + 1, clip.total, clip.index,
+                clip.total - 1);
+    ImGui::Text("Label: %s%s", af::gesture_name(label),
+                pending_start ? ("   window start: " + std::to_string(*pending_start)).c_str() : "");
+    ImGui::Text("Windows: %zu%s", windows.size(), dirty ? "   [unsaved]" : "");
+    ImGui::Text("File: %s", out_path.string().c_str());
+    ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "%s", status.c_str());
+    ImGui::Text("Left/Right or A/D: step (Shift: 10)");
+    ImGui::Text("1 recall   2 confirm   3 point_left   4 point_right");
+    ImGui::Text(
+        "[: window starts here   ]: window ends here (added)   Backspace: delete window under cursor");
+    ImGui::Text("S: save   Esc: save and quit");
+    ImGui::End();
+
+    hud.end_frame();
+  }
+
+  if (dirty && !save())
+  {
+    return 1;
+  }
+  std::printf("%zu windows in %s\n", windows.size(), out_path.string().c_str());
+  return 0;
+}
+
+int dispatch(const Options& opt)
+{
+  switch (opt.mode)
+  {
+    case Mode::People:
+      return run_people(opt);
+    case Mode::Gestures:
+      return run_gestures(opt);
+    case Mode::Box:
+      break;
+  }
+  return run(opt);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -620,7 +1333,7 @@ int main(int argc, char** argv)
 
   try
   {
-    return run(opt);
+    return dispatch(opt);
   }
   catch (const std::exception& e)
   {

@@ -1,0 +1,10 @@
+# Test fixture: a multi-person tracker. Single-target --eval must refuse it before
+# anything is built (no model file is needed for that).
+pipeline:
+  input:
+    type: webcam
+  modules:
+    - name: detector
+      type: person_yolox
+    - name: tracker
+      type: bytetrack

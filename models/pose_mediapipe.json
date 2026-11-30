@@ -1,0 +1,8 @@
+{
+  "file": "pose_estimation_mediapipe_2023mar.onnx",
+  "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/pose_estimation_mediapipe/pose_estimation_mediapipe_2023mar.onnx",
+  "sha256": "9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f",
+  "size": 5557238,
+  "licence": "Apache-2.0",
+  "source": "OpenCV Zoo, models/pose_estimation_mediapipe"
+}

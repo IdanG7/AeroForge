@@ -25,6 +25,9 @@ The honest state of every subsystem, with the evidence, is in
   from `models/`).
 - Recording of a run to a directory, replay of it, scoring against ground-truth boxes, and a
   small tool to draw those boxes.
+- People perception on the CPU: person detector, multi-person tracker, owner lock by an
+  ArUco tag, body pose, people count range and arm gestures that produce logged intents
+  only (see "People, owner lock and gestures").
 - Webcam input and video file replay with deterministic timestamps.
 - Range from apparent size or from a ground-plane intersection.
 - PID follow controller, exercised closed-loop against a kinematic simulator.
@@ -144,6 +147,36 @@ root so that `models/object_tracking_vittrack_2023sep.onnx` is found; source, li
 checksum of the model are in [models/README.md](models/README.md). It was checked with
 OpenCV 4.11 only. Results so far are on one synthetic clip and say nothing about real
 footage, see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+
+## People, owner lock and gestures (webcam, no drone)
+
+`configs/track_people.yml` chains a person detector (YOLOX-s), a multi-person tracker
+(`bytetrack`, written natively), an owner lock by a worn ArUco tag, body pose, a people
+count (a range, not one number) and arm gestures. It uses OpenCV `dnn` on the CPU; no GPU
+and no Python. The models are not in the repository. Fetch them from the repository root,
+then run from the repository root so the model paths resolve:
+
+```powershell
+cmake -P tools/fetch_models.cmake
+.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_people.yml
+```
+
+The fetch script downloads each file listed in `models/*.json` and checks its SHA-256. It
+never overwrites an existing file. The YOLOX-s detector and the MediaPipe pose model
+(both Apache-2.0) are fetched automatically. RTMPose is a manual install, see
+[models/README.md](models/README.md); `configs/track_people.yml` uses MediaPipe pose
+(`model: mediapipe_pose`). `configs/detect_people.yml` runs the detector alone.
+
+What is connected and what is not: gestures (recall, confirm, point left, point right)
+produce logged intents and nothing else. No intent reaches a controller, the safety gate or
+the simulator. A config that has a gesture module and a controller is refused at startup.
+With `--record <dir>` the boxes, keypoints, owner, count and intents are also written to
+`<dir>/perception.jsonl` (no image data). With `--eval-people <file>` and `--eval-gestures
+<file>` a headless run scores tracking and gestures against annotated files, and `--gate`
+turns a metric into an exit code; `aeroforge-annotate --people` and `--gestures` write those
+files. Everything so far was measured on still images and synthetic data on Windows. Nothing
+has been run on real camera footage of people. See
+[docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), "Stage B".
 
 ## Norfair tracking service (optional, macOS and Linux)
 

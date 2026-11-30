@@ -1,9 +1,75 @@
 # Stage B: perception on a webcam (design)
 
-Status: **design, not approved, nothing built.** Written 2026-11-29 from a code read
-(architecture) and a web research pass (models). Facts are marked **[verified]** (read from
-a primary source) or **[unverified]**. Parent plan: `plans/tracker-and-product-roadmap.md`,
-section 3, stage B.
+Status (2026-11-30): **B0 to B7 are implemented and measured on still images and synthetic
+data, on Windows only. B8 (real clips), B9 (taught gestures) and B10 (voice) are not started.**
+The code is in the working tree of branch `feat/stage-b0-scaffolding`, uncommitted and not
+merged; CI has not run on it, so macOS and Linux are
+unverified. Nothing has been run on real camera footage of people. Results and the list of what is not
+verified: `docs/IMPLEMENTATION_STATUS.md`, "Stage B". The sections below are the original design
+(written 2026-11-29) and are kept as written; where the work found them wrong, the next
+section says so. Facts in the design are marked **[verified]** (read from a primary source) or
+**[unverified]**. Parent plan: `plans/tracker-and-product-roadmap.md`, section 3, stage B.
+
+## Corrections found during the work
+
+- The Zoo YOLOX demo feeds the detector **RGB**, not BGR (`demo.py` converts; `demo.cpp` swaps
+  channels). `person_yolox` does the same. On the 7 test stills RGB against BGR could not be told
+  apart, so this follows the demo and is not a measured improvement.
+- **Both pose candidates run under `cv::dnn`** (OpenCV 4.11). Section 4 listed this as the
+  largest unknown for both. MediaPipe pose: 42 of 42 arm keypoints on 7 stills, about 13 ms per
+  person. RTMPose-t: 42 of 42 at about 10 ms per person on one machine during development. No
+  ONNX Runtime was needed.
+- Module order is now **checked** when `Perception` is built (`require_perception_order`): the
+  owner lock before the pose model, gestures after keypoints and (unless `require_owner: false`)
+  after the owner, and a pose model and `keypoint_replay` never together. The design did not
+  have this; a wrong order ran without error and did nothing.
+- Confirm and point need the owner's tag **seen within 0.3 s** (`owner_fresh_grace_s`) on that
+  track, with the owner on that track on every frame since. Section 3 said only "owner only".
+- The pose module is capped at `max_people` (default 3) per frame, the owner first and the
+  others in rotation, as the risk section expected; it is not a design change but it does slow
+  holds for other people (`docs/TECHNICAL_DEBT.md` 2.25).
+- The `--record-consent` flag of section 6 was missed by every milestone and added at
+  integration: `--record` with a config that has a person detector or any perception module is
+  refused without it, before anything is opened or written. Still missing from section 6: the
+  consent is not noted in the recording's `meta.json`. With consent given, `perception.jsonl`
+  is written beside the recording and holds no image data.
+
+## Decisions after B1 to B7
+
+Taken by the owner on 2026-11-30, all four as recommended. Results are from synthetic data and
+a clip with no people in it; none is confirmed on real footage.
+
+1. **Tracker coast limit: in seconds.** `max_coast_s`, default 1.5, replaces `max_coast_frames`
+   (a config that still sets the old key is refused with the new name). The limit was a frame
+   count, so its length changed with the frame rate. On the 20 synthetic scenes identity
+   switches went from 20 to 10 and recall from 0.988 to 0.990; the 10 left are swaps while two
+   boxes overlap.
+2. **Stretching triggers recall: accepted for now.** All 32 false recalls in 25.1 simulated
+   minutes (1.27 per minute against the 0.1 target) came from stretching with arms overhead. A
+   false recall is a stop request, the safe direction. Nothing was changed; the target is still
+   missed and the test stays tagged `[!mayfail]`. To revisit with real footage: require the
+   person to be still, or choose a different recall pose.
+3. **Default pose model: MediaPipe pose** (Apache-2.0, fetched and hash-checked by the script).
+   RTMPose (manual install from a zip, weights licence not stated) stays available with
+   `model: rtmpose`. The config type is still called `pose_rtmpose`.
+4. **Detector speed: detect on one frame in N.** `detect_every` on `person_yolox` (default 1, so
+   nothing changes unless it is set). On the other frames the tracker moves its tracks on
+   prediction (`ITracker::advance`) and outputs them as `Predicted`. Measured:
+
+   | `detect_every` | frames per second (file, no people, i5-11600K) | tracker recall | identity switches | false outputs |
+   |---|---|---|---|---|
+   | 1 | 4.8 | 0.990 | 10 | 14 |
+   | 2 | not measured | 0.980 | 14 | 77 |
+   | 3 | 13.4 | 0.967 | 8 | 154 |
+   | 5 | 20.3 | 0.942 | 22 | 113 |
+
+   Tracker columns: 20 synthetic scenes at about 30 frames per second, a predicted box counted
+   when it overlaps the true one at IoU 0.5. What this does not fix: a frame with a detection
+   still blocks for about 195 ms (the detector is on the pipeline thread); the pose model runs
+   only on measured tracks, so pose and gestures get no more frames than the detector; and
+   `--eval-people` counts only measured boxes, so its recall drops to about 1/N by construction
+   (`docs/TECHNICAL_DEBT.md` 2.39). Left at 1 in `configs/track_people.yml` until it is
+   measured on real clips (B8).
 
 ## 1. Scope
 

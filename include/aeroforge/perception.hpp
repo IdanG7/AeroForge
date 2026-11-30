@@ -105,6 +105,12 @@ bool produces_intents(const std::string& perception_type);
 // config that has both is refused rather than trusted not to connect them.
 void require_intents_isolated(const PipelineConfig& config, bool pipeline_has_controller);
 
+// Modules run in the order they are listed, and some read what earlier ones wrote. Throws
+// std::runtime_error naming the module when the order cannot work: gestures before their
+// keypoints or their owner, the owner lock after the pose model, or two keypoint sources.
+// A wrong order would otherwise run without error and silently do nothing.
+void require_perception_order(const PipelineConfig& config);
+
 // The perception modules of one config, run in order.
 class Perception
 {
@@ -112,6 +118,7 @@ public:
   // `pipeline_has_controller`: whether the pipeline these modules run beside has a
   // controller. Checked with require_intents_isolated() before any module is built, so
   // no caller can run an intent source beside a controller by forgetting the check.
+  // require_perception_order() is checked next.
   // Throws std::runtime_error naming the module on an unknown type or unusable parameters.
   Perception(const PipelineConfig& config, bool pipeline_has_controller);
   ~Perception();
