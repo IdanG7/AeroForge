@@ -1,8 +1,8 @@
 // Scoring of several people (matching, identity, count, owner) and of gestures, plus the
 // ground truth files and editing helpers they need. See evaluation.hpp.
 
-#include "aeroforge/assignment.hpp"
-#include "aeroforge/evaluation.hpp"
+#include "tiercel/assignment.hpp"
+#include "tiercel/evaluation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,7 +16,7 @@
 #include <stdexcept>
 #include <system_error>
 
-namespace af
+namespace tc
 {
 
 namespace
@@ -966,4 +966,4 @@ std::set<std::string> GestureScore::metric_names()
   return names;
 }
 
-} // namespace af
+} // namespace tc

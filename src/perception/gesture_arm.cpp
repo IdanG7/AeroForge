@@ -13,7 +13,7 @@
 #include <variant>
 #include <vector>
 
-namespace af::gesture
+namespace tc::gesture
 {
 namespace
 {
@@ -843,9 +843,9 @@ private:
 
 } // namespace
 
-} // namespace af::gesture
+} // namespace tc::gesture
 
-namespace af
+namespace tc
 {
 
 std::unique_ptr<IPerceptionModule> make_gesture_arm_module(const ModuleConfig& config)
@@ -853,4 +853,4 @@ std::unique_ptr<IPerceptionModule> make_gesture_arm_module(const ModuleConfig& c
   return std::make_unique<gesture::GestureArmModule>(gesture::read_params(config));
 }
 
-} // namespace af
+} // namespace tc

@@ -17,7 +17,7 @@ pipeline:
     - name: tracker
       type: norfair
       params:
-        socket_path: "/tmp/aeroforge_norfair.sock"
+        socket_path: "/tmp/tiercel_norfair.sock"
         timeout_ms: 500
         auto_reconnect: true
         reconnect_max_interval_s: 10.0

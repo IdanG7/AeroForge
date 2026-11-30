@@ -1,26 +1,26 @@
 # ──────────────────────────────────────────────────────────────────────────
-# AeroForge-Annotate: ground-truth box annotation for recorded clips
+# Tiercel-Annotate: ground-truth box annotation for recorded clips
 # ──────────────────────────────────────────────────────────────────────────
 
 # The tool is a GUI: nothing to build without ImGui/GLFW.
-if(AEROFORGE_WITH_IMGUI)
-  add_executable(aeroforge-annotate
-    aeroforge-annotate.cpp
+if(TIERCEL_WITH_IMGUI)
+  add_executable(tiercel-annotate
+    tiercel-annotate.cpp
   )
 
-  # af_ui: the HUD window (ImGui + GLFW + OpenGL), which carries af_core publicly
-  # af_core: af::load_recording, af::load_ground_truth, OpenCV (videoio, imgproc)
-  target_link_libraries(aeroforge-annotate
+  # tc_ui: the HUD window (ImGui + GLFW + OpenGL), which carries tc_core publicly
+  # tc_core: tc::load_recording, tc::load_ground_truth, OpenCV (videoio, imgproc)
+  target_link_libraries(tiercel-annotate
     PRIVATE
-      af_ui
-      af_core
+      tc_ui
+      tc_core
   )
 
-  set_target_properties(aeroforge-annotate PROPERTIES
+  set_target_properties(tiercel-annotate PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
   )
 
-  install(TARGETS aeroforge-annotate
+  install(TARGETS tiercel-annotate
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
 endif()

@@ -34,7 +34,7 @@ jobs:
     - name: Extract version
       id: get_version
       run: |
-        VERSION=$(grep "project(AeroForge VERSION" CMakeLists.txt | sed -E 's/.*VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+        VERSION=$(grep "project(Tiercel VERSION" CMakeLists.txt | sed -E 's/.*VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
         echo "version=v${VERSION}" >> $GITHUB_OUTPUT
         echo "📦 Version detected: v${VERSION}"
 
@@ -97,10 +97,10 @@ jobs:
           -G "Visual Studio 17 2022" -A x64 `
           -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} `
           -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake" `
-          -DAEROFORGE_WITH_IMGUI=ON `
-          -DAEROFORGE_WITH_DJI=OFF `
-          -DAEROFORGE_BUILD_TESTS=ON `
-          -DAEROFORGE_BUILD_APPS=ON
+          -DTIERCEL_WITH_IMGUI=ON `
+          -DTIERCEL_WITH_DJI=OFF `
+          -DTIERCEL_BUILD_TESTS=ON `
+          -DTIERCEL_BUILD_APPS=ON
 
     - name: Build
       run: cmake --build build --config ${{ env.BUILD_TYPE }} -j $env:NUMBER_OF_PROCESSORS
@@ -114,11 +114,11 @@ jobs:
 
     - name: Test Executables Exist
       run: |
-        $exe = "build/bin/${{ env.BUILD_TYPE }}/aeroforge-track.exe"
+        $exe = "build/bin/${{ env.BUILD_TYPE }}/tiercel-track.exe"
         if (Test-Path $exe) {
-          Write-Host "✅ aeroforge-track.exe built successfully"
+          Write-Host "✅ tiercel-track.exe built successfully"
         } else {
-          Write-Host "❌ aeroforge-track.exe not found!"
+          Write-Host "❌ tiercel-track.exe not found!"
           exit 1
         }
 
@@ -141,7 +141,7 @@ jobs:
 
         # Create version file
         @"
-        AeroForge ${{ needs.version.outputs.version }}
+        Tiercel ${{ needs.version.outputs.version }}
         Built: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss UTC")
         Platform: Windows x64
         Build Type: ${{ env.BUILD_TYPE }}
@@ -153,7 +153,7 @@ jobs:
     - name: Upload Windows Artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: aeroforge-windows-x64-${{ needs.version.outputs.version }}
+        name: tiercel-windows-x64-${{ needs.version.outputs.version }}
         path: artifacts/
         retention-days: 90
         if-no-files-found: error
@@ -201,10 +201,10 @@ jobs:
         cmake -S . -B build \
           -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
           -DCMAKE_TOOLCHAIN_FILE="${GITHUB_WORKSPACE}/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-          -DAEROFORGE_WITH_IMGUI=ON \
-          -DAEROFORGE_WITH_DJI=OFF \
-          -DAEROFORGE_BUILD_TESTS=ON \
-          -DAEROFORGE_BUILD_APPS=ON
+          -DTIERCEL_WITH_IMGUI=ON \
+          -DTIERCEL_WITH_DJI=OFF \
+          -DTIERCEL_BUILD_TESTS=ON \
+          -DTIERCEL_BUILD_APPS=ON
 
     - name: Build
       run: cmake --build build --config ${{ env.BUILD_TYPE }} -j $(sysctl -n hw.ncpu)
@@ -218,10 +218,10 @@ jobs:
 
     - name: Test Executables Exist
       run: |
-        if [ -f "build/bin/aeroforge-track" ]; then
-          echo "✅ aeroforge-track built successfully"
+        if [ -f "build/bin/tiercel-track" ]; then
+          echo "✅ tiercel-track built successfully"
         else
-          echo "❌ aeroforge-track not found!"
+          echo "❌ tiercel-track not found!"
           exit 1
         fi
 
@@ -241,7 +241,7 @@ jobs:
 
         # Create version file
         cat > artifacts/VERSION.txt << EOF
-        AeroForge ${{ needs.version.outputs.version }}
+        Tiercel ${{ needs.version.outputs.version }}
         Built: $(date -u "+%Y-%m-%d %H:%M:%S UTC")
         Platform: macOS ARM64
         Build Type: ${{ env.BUILD_TYPE }}
@@ -253,7 +253,7 @@ jobs:
     - name: Upload macOS Artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: aeroforge-macos-arm64-${{ needs.version.outputs.version }}
+        name: tiercel-macos-arm64-${{ needs.version.outputs.version }}
         path: artifacts/
         retention-days: 90
         if-no-files-found: error
@@ -279,23 +279,23 @@ jobs:
     - name: Download Windows Artifacts
       uses: actions/download-artifact@v4
       with:
-        name: aeroforge-windows-x64-${{ needs.version.outputs.version }}
+        name: tiercel-windows-x64-${{ needs.version.outputs.version }}
         path: windows-release
 
     - name: Download macOS Artifacts
       uses: actions/download-artifact@v4
       with:
-        name: aeroforge-macos-arm64-${{ needs.version.outputs.version }}
+        name: tiercel-macos-arm64-${{ needs.version.outputs.version }}
         path: macos-release
 
     - name: Create Release Archives
       run: |
         cd windows-release
-        zip -r ../aeroforge-${{ needs.version.outputs.version }}-windows-x64.zip .
+        zip -r ../tiercel-${{ needs.version.outputs.version }}-windows-x64.zip .
         cd ..
 
         cd macos-release
-        zip -r ../aeroforge-${{ needs.version.outputs.version }}-macos-arm64.zip .
+        zip -r ../tiercel-${{ needs.version.outputs.version }}-macos-arm64.zip .
         cd ..
 
         echo "📦 Created release archives"
@@ -316,7 +316,7 @@ jobs:
 
         # Create changelog
         cat > RELEASE_NOTES.md << EOF
-        ## AeroForge ${VERSION}
+        ## Tiercel ${VERSION}
 
         ### 🎯 What's New
 
@@ -324,14 +324,14 @@ jobs:
 
         ### 📦 Downloads
 
-        - **Windows (x64)**: \`aeroforge-${VERSION}-windows-x64.zip\`
-        - **macOS (ARM64)**: \`aeroforge-${VERSION}-macos-arm64.zip\`
+        - **Windows (x64)**: \`tiercel-${VERSION}-windows-x64.zip\`
+        - **macOS (ARM64)**: \`tiercel-${VERSION}-macos-arm64.zip\`
 
         ### 🚀 Quick Start
 
         1. Download the archive for your platform
         2. Extract the contents
-        3. Run: \`aeroforge-track --config configs/track_colorball.yml\`
+        3. Run: \`tiercel-track --config configs/track_colorball.yml\`
 
         ### 📋 Controls
 
@@ -367,13 +367,13 @@ jobs:
       uses: softprops/action-gh-release@v1
       with:
         tag_name: ${{ needs.version.outputs.version }}
-        name: AeroForge ${{ needs.version.outputs.version }}
+        name: Tiercel ${{ needs.version.outputs.version }}
         body: ${{ steps.changelog.outputs.changelog }}
         draft: false
         prerelease: false
         files: |
-          aeroforge-${{ needs.version.outputs.version }}-windows-x64.zip
-          aeroforge-${{ needs.version.outputs.version }}-macos-arm64.zip
+          tiercel-${{ needs.version.outputs.version }}-windows-x64.zip
+          tiercel-${{ needs.version.outputs.version }}-macos-arm64.zip
         fail_on_unmatched_files: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -391,8 +391,8 @@ jobs:
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "### 🔗 Links" >> $GITHUB_STEP_SUMMARY
         echo "- [Release Page](https://github.com/${{ github.repository }}/releases/tag/${{ needs.version.outputs.version }})" >> $GITHUB_STEP_SUMMARY
-        echo "- [Download Windows](https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.version }}/aeroforge-${{ needs.version.outputs.version }}-windows-x64.zip)" >> $GITHUB_STEP_SUMMARY
-        echo "- [Download macOS](https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.version }}/aeroforge-${{ needs.version.outputs.version }}-macos-arm64.zip)" >> $GITHUB_STEP_SUMMARY
+        echo "- [Download Windows](https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.version }}/tiercel-${{ needs.version.outputs.version }}-windows-x64.zip)" >> $GITHUB_STEP_SUMMARY
+        echo "- [Download macOS](https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.version }}/tiercel-${{ needs.version.outputs.version }}-macos-arm64.zip)" >> $GITHUB_STEP_SUMMARY
 
   # Notification job
   notify:

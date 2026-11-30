@@ -1,7 +1,7 @@
 #include "../support/synthetic_pose.hpp"
-#include "aeroforge/config.hpp"
-#include "aeroforge/perception.hpp"
 #include "perception/gesture_arm.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/perception.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -22,7 +22,7 @@ namespace
 
 fs::path fresh_dir(const std::string& name)
 {
-  const fs::path dir = fs::temp_directory_path() / "aeroforge_tests" / "keypoint_replay" / name;
+  const fs::path dir = fs::temp_directory_path() / "tiercel_tests" / "keypoint_replay" / name;
   std::error_code ec;
   fs::remove_all(dir, ec);
   fs::create_directories(dir);
@@ -40,7 +40,7 @@ std::string write_lines(const fs::path& dir, const std::string& file, const std:
   return path.generic_string();
 }
 
-af::PipelineConfig config_for(const std::string& path, bool with_gestures, const std::string& controller = "")
+tc::PipelineConfig config_for(const std::string& path, bool with_gestures, const std::string& controller = "")
 {
   std::string yaml = "pipeline:\n  input:\n    type: webcam\n" + controller +
                      "  perception:\n    - type: keypoint_replay\n      name: replay\n      params:\n"
@@ -50,22 +50,22 @@ af::PipelineConfig config_for(const std::string& path, bool with_gestures, const
   {
     yaml += "    - type: gesture_arm\n      name: arms\n";
   }
-  return af::parse_config(yaml, "test");
+  return tc::parse_config(yaml, "test");
 }
 
-af::Frame frame_at(uint64_t seq, double t)
+tc::Frame frame_at(uint64_t seq, double t)
 {
-  af::Frame frame;
+  tc::Frame frame;
   frame.seq = seq;
   frame.timestamp_s = t;
   return frame;
 }
 
-af::Keypoints distinct_keypoints(float base, af::Validity validity)
+tc::Keypoints distinct_keypoints(float base, tc::Validity validity)
 {
-  af::Keypoints kp;
+  tc::Keypoints kp;
   kp.validity = validity;
-  for (size_t i = 0; i < af::kBodyKeypoints; ++i)
+  for (size_t i = 0; i < tc::kBodyKeypoints; ++i)
   {
     kp.points[i] =
         cv::Point3f(base + 0.25f * static_cast<float>(i), base * 2.0f - static_cast<float>(i) * 0.1f,
@@ -74,10 +74,10 @@ af::Keypoints distinct_keypoints(float base, af::Validity validity)
   return kp;
 }
 
-void require_same(const af::Keypoints& a, const af::Keypoints& b)
+void require_same(const tc::Keypoints& a, const tc::Keypoints& b)
 {
   REQUIRE(a.validity == b.validity);
-  for (size_t i = 0; i < af::kBodyKeypoints; ++i)
+  for (size_t i = 0; i < tc::kBodyKeypoints; ++i)
   {
     REQUIRE(a.points[i].x == b.points[i].x);
     REQUIRE(a.points[i].y == b.points[i].y);
@@ -88,9 +88,9 @@ void require_same(const af::Keypoints& a, const af::Keypoints& b)
 // A log line that is valid, as perception_json_line writes it
 std::string good_line(uint64_t index, int id = 1)
 {
-  af::PerceptionOutput out;
-  out.keypoints[id] = distinct_keypoints(100.0f + static_cast<float>(index), af::Validity::Fresh);
-  return af::perception_json_line(index, out);
+  tc::PerceptionOutput out;
+  out.keypoints[id] = distinct_keypoints(100.0f + static_cast<float>(index), tc::Validity::Fresh);
+  return tc::perception_json_line(index, out);
 }
 
 const char* kController = "  modules:\n"
@@ -107,55 +107,55 @@ TEST_CASE("A perception log written by perception_json_line is replayed frame fo
   const fs::path dir = fresh_dir("round_trip");
 
   // Frames 0, 1 and 3 have lines; frame 2 does not
-  af::PerceptionOutput f0;
-  f0.keypoints[4] = distinct_keypoints(10.0f, af::Validity::Fresh);
-  f0.keypoints[9] = distinct_keypoints(300.5f, af::Validity::Predicted);
+  tc::PerceptionOutput f0;
+  f0.keypoints[4] = distinct_keypoints(10.0f, tc::Validity::Fresh);
+  f0.keypoints[9] = distinct_keypoints(300.5f, tc::Validity::Predicted);
   f0.owner_id = 4;
-  f0.owner_validity = af::Validity::Predicted;
-  f0.count = af::PeopleCount{1, 2, af::Validity::Fresh}; // not replayed: other modules own it
-  af::Intent recorded_intent;
-  recorded_intent.kind = af::IntentKind::Recall;
+  f0.owner_validity = tc::Validity::Predicted;
+  f0.count = tc::PeopleCount{1, 2, tc::Validity::Fresh}; // not replayed: other modules own it
+  tc::Intent recorded_intent;
+  recorded_intent.kind = tc::IntentKind::Recall;
   f0.intents.push_back(recorded_intent); // not replayed either
 
-  af::PerceptionOutput f1;
-  f1.keypoints[4] = distinct_keypoints(11.0f, af::Validity::Stale);
+  tc::PerceptionOutput f1;
+  f1.keypoints[4] = distinct_keypoints(11.0f, tc::Validity::Stale);
 
-  af::PerceptionOutput f3;
-  f3.keypoints[2] = distinct_keypoints(0.1f, af::Validity::Fresh);
+  tc::PerceptionOutput f3;
+  f3.keypoints[2] = distinct_keypoints(0.1f, tc::Validity::Fresh);
   f3.owner_id = 2;
-  f3.owner_validity = af::Validity::Fresh;
+  f3.owner_validity = tc::Validity::Fresh;
 
   const std::string path = write_lines(
       dir, "log.jsonl",
-      {af::perception_json_line(0, f0), af::perception_json_line(1, f1), af::perception_json_line(3, f3)});
+      {tc::perception_json_line(0, f0), tc::perception_json_line(1, f1), tc::perception_json_line(3, f3)});
 
-  af::Perception perception(config_for(path, false), false);
+  tc::Perception perception(config_for(path, false), false);
   REQUIRE(perception.module_names() == std::vector<std::string>{"keypoint_replay"});
 
   // The module counts update() calls; the frame's own seq and time play no part
-  const af::PerceptionOutput r0 = perception.update(frame_at(500, 12.0), {});
+  const tc::PerceptionOutput r0 = perception.update(frame_at(500, 12.0), {});
   REQUIRE(r0.keypoints.size() == 2);
   require_same(r0.keypoints.at(4), f0.keypoints.at(4));
   require_same(r0.keypoints.at(9), f0.keypoints.at(9));
   REQUIRE(r0.owner_id == std::optional<int>(4));
-  REQUIRE(r0.owner_validity == af::Validity::Predicted);
+  REQUIRE(r0.owner_validity == tc::Validity::Predicted);
   REQUIRE_FALSE(r0.count.has_value());
   REQUIRE(r0.intents.empty());
 
-  const af::PerceptionOutput r1 = perception.update(frame_at(0, 0.0), {});
+  const tc::PerceptionOutput r1 = perception.update(frame_at(0, 0.0), {});
   REQUIRE(r1.keypoints.size() == 1);
   require_same(r1.keypoints.at(4), f1.keypoints.at(4));
   REQUIRE_FALSE(r1.owner_id.has_value());
 
-  const af::PerceptionOutput r2 = perception.update(frame_at(2, 0.1), {});
+  const tc::PerceptionOutput r2 = perception.update(frame_at(2, 0.1), {});
   REQUIRE(r2.keypoints.empty());
   REQUIRE_FALSE(r2.owner_id.has_value());
 
-  const af::PerceptionOutput r3 = perception.update(frame_at(3, 0.2), {});
+  const tc::PerceptionOutput r3 = perception.update(frame_at(3, 0.2), {});
   REQUIRE(r3.keypoints.size() == 1);
   require_same(r3.keypoints.at(2), f3.keypoints.at(2));
   REQUIRE(r3.owner_id == std::optional<int>(2));
-  REQUIRE(r3.owner_validity == af::Validity::Fresh);
+  REQUIRE(r3.owner_validity == tc::Validity::Fresh);
 
   // past the end of the log: nothing
   REQUIRE(perception.update(frame_at(4, 0.3), {}).keypoints.empty());
@@ -173,13 +173,13 @@ TEST_CASE("A tracking reset in the middle of a run does not rewind the replay", 
   const fs::path dir = fresh_dir("reset");
   const std::string path =
       write_lines(dir, "log.jsonl", {good_line(0), good_line(1), good_line(2), good_line(3)});
-  af::Perception perception(config_for(path, false), false);
+  tc::Perception perception(config_for(path, false), false);
 
   const auto replayed = [](uint64_t index)
-  { return distinct_keypoints(100.0f + static_cast<float>(index), af::Validity::Fresh); };
+  { return distinct_keypoints(100.0f + static_cast<float>(index), tc::Validity::Fresh); };
   for (uint64_t i = 0; i < 2; ++i)
   {
-    const af::PerceptionOutput out = perception.update(frame_at(i, 0.1 * static_cast<double>(i)), {});
+    const tc::PerceptionOutput out = perception.update(frame_at(i, 0.1 * static_cast<double>(i)), {});
     require_same(out.keypoints.at(1), replayed(i));
   }
 
@@ -187,7 +187,7 @@ TEST_CASE("A tracking reset in the middle of a run does not rewind the replay", 
 
   for (uint64_t i = 2; i < 4; ++i)
   {
-    const af::PerceptionOutput out = perception.update(frame_at(i, 0.1 * static_cast<double>(i)), {});
+    const tc::PerceptionOutput out = perception.update(frame_at(i, 0.1 * static_cast<double>(i)), {});
     REQUIRE(out.keypoints.size() == 1);
     require_same(out.keypoints.at(1), replayed(i));
   }
@@ -200,12 +200,12 @@ TEST_CASE("Replay adds to what earlier modules wrote and leaves other fields alo
   const std::string path = write_lines(dir, "log.jsonl", {good_line(0, 7)});
   const auto config = config_for(path, false);
 
-  af::ModuleConfig module_config = config.perception[0];
-  auto module = af::make_keypoint_replay_module(module_config);
+  tc::ModuleConfig module_config = config.perception[0];
+  auto module = tc::make_keypoint_replay_module(module_config);
   REQUIRE(std::string(module->name()) == "keypoint_replay");
 
-  af::PerceptionOutput out;
-  out.count = af::PeopleCount{3, 4, af::Validity::Fresh};
+  tc::PerceptionOutput out;
+  out.count = tc::PeopleCount{3, 4, tc::Validity::Fresh};
   module->update(frame_at(0, 0.0), {}, out);
   REQUIRE(out.keypoints.count(7) == 1);
   REQUIRE(out.count.has_value());
@@ -236,17 +236,17 @@ TEST_CASE("A gesture sequence replayed from a log gives the intents the live seq
   const auto write_log = [&](const std::string& file, bool with_owner)
   {
     const std::string path = (dir / file).generic_string();
-    af::PerceptionLog log;
+    tc::PerceptionLog log;
     REQUIRE(log.open(path));
     uint64_t index = 0;
     for (const auto& s : samples)
     {
-      af::PerceptionOutput out;
+      tc::PerceptionOutput out;
       out.keypoints[1] = s.keypoints;
       if (with_owner)
       {
         out.owner_id = 1;
-        out.owner_validity = af::Validity::Fresh;
+        out.owner_validity = tc::Validity::Fresh;
       }
       log.write(index++, out);
     }
@@ -256,9 +256,9 @@ TEST_CASE("A gesture sequence replayed from a log gives the intents the live seq
 
   const auto replay = [&](const std::string& path)
   {
-    af::Perception perception(config_for(path, true), false);
+    tc::Perception perception(config_for(path, true), false);
     REQUIRE(perception.module_names() == std::vector<std::string>{"keypoint_replay", "gesture_arm"});
-    std::vector<af::Intent> intents;
+    std::vector<tc::Intent> intents;
     for (size_t i = 0; i < samples.size(); ++i)
     {
       const auto out = perception.update(frame_at(i, samples[i].t_s), {});
@@ -271,13 +271,13 @@ TEST_CASE("A gesture sequence replayed from a log gives the intents the live seq
   {
     const auto intents = replay(write_log("owner.jsonl", true));
     REQUIRE(intents.size() == 3);
-    REQUIRE(intents[0].kind == af::IntentKind::Confirm);
-    REQUIRE(intents[1].kind == af::IntentKind::PointLeft);
-    REQUIRE(intents[2].kind == af::IntentKind::Recall);
+    REQUIRE(intents[0].kind == tc::IntentKind::Confirm);
+    REQUIRE(intents[1].kind == tc::IntentKind::PointLeft);
+    REQUIRE(intents[2].kind == tc::IntentKind::Recall);
     for (const auto& i : intents)
     {
       REQUIRE(i.track_id == 1);
-      REQUIRE(i.validity == af::Validity::Fresh);
+      REQUIRE(i.validity == tc::Validity::Fresh);
       REQUIRE(i.confidence > 0.7f);
     }
     REQUIRE(intents[0].timestamp_s < intents[1].timestamp_s);
@@ -287,14 +287,14 @@ TEST_CASE("A gesture sequence replayed from a log gives the intents the live seq
             15.0); // the left arm of a person facing the camera: out to the right
 
     // The same keypoints fed straight to the state machine give the same intents
-    af::gesture::GestureStateMachine direct;
-    std::vector<af::Intent> expected;
+    tc::gesture::GestureStateMachine direct;
+    std::vector<tc::Intent> expected;
     for (const auto& s : samples)
     {
-      af::PerceptionOutput out;
+      tc::PerceptionOutput out;
       out.keypoints[1] = s.keypoints;
       out.owner_id = 1;
-      out.owner_validity = af::Validity::Fresh;
+      out.owner_validity = tc::Validity::Fresh;
       direct.update(s.t_s, out);
       expected.insert(expected.end(), out.intents.begin(), out.intents.end());
     }
@@ -311,7 +311,7 @@ TEST_CASE("A gesture sequence replayed from a log gives the intents the live seq
   {
     const auto intents = replay(write_log("no_owner.jsonl", false));
     REQUIRE(intents.size() == 1);
-    REQUIRE(intents[0].kind == af::IntentKind::Recall);
+    REQUIRE(intents[0].kind == tc::IntentKind::Recall);
   }
 }
 
@@ -390,7 +390,7 @@ TEST_CASE("A malformed log is refused with the file and the line", "[replay][fai
     {
       // the broken line is the second, so the message must say line 2
       const std::string path = write_lines(dir, "bad.jsonl", {good_line(5), c.line});
-      REQUIRE_THROWS_WITH(af::Perception(config_for(path, false), false), ContainsSubstring(path) &&
+      REQUIRE_THROWS_WITH(tc::Perception(config_for(path, false), false), ContainsSubstring(path) &&
                                                                               ContainsSubstring("line 2") &&
                                                                               ContainsSubstring(c.message));
     }
@@ -399,16 +399,16 @@ TEST_CASE("A malformed log is refused with the file and the line", "[replay][fai
   SECTION("a good line after a bad one is not reached, and the first line is named when it is the bad one")
   {
     const std::string path = write_lines(dir, "first.jsonl", {"{", good_line(0)});
-    REQUIRE_THROWS_WITH(af::Perception(config_for(path, false), false), ContainsSubstring("line 1"));
+    REQUIRE_THROWS_WITH(tc::Perception(config_for(path, false), false), ContainsSubstring("line 1"));
   }
 
   SECTION("a real NaN in a recorded keypoint is refused when replayed")
   {
-    af::PerceptionOutput out;
-    out.keypoints[1] = distinct_keypoints(1.0f, af::Validity::Fresh);
+    tc::PerceptionOutput out;
+    out.keypoints[1] = distinct_keypoints(1.0f, tc::Validity::Fresh);
     out.keypoints[1].points[9].x = std::numeric_limits<float>::quiet_NaN();
-    const std::string path = write_lines(dir, "nan.jsonl", {af::perception_json_line(0, out)});
-    REQUIRE_THROWS_WITH(af::Perception(config_for(path, false), false), ContainsSubstring("keypoint"));
+    const std::string path = write_lines(dir, "nan.jsonl", {tc::perception_json_line(0, out)});
+    REQUIRE_THROWS_WITH(tc::Perception(config_for(path, false), false), ContainsSubstring("keypoint"));
   }
 }
 
@@ -424,8 +424,8 @@ TEST_CASE("Keypoint values of up to 1e6 in size are replayed as they are", "[rep
   const std::string line =
       "{\"index\":0,\"people\":[{\"id\":1,\"validity\":\"fresh\",\"keypoints\":" + keypoints + "}]}";
   const std::string path = write_lines(dir, "big.jsonl", {line});
-  af::Perception perception(config_for(path, false), false);
-  const af::PerceptionOutput out = perception.update(frame_at(0, 0.0), {});
+  tc::Perception perception(config_for(path, false), false);
+  const tc::PerceptionOutput out = perception.update(frame_at(0, 0.0), {});
   REQUIRE(out.keypoints.at(1).points[0].x == 1000000.0f);
   REQUIRE(out.keypoints.at(1).points[0].y == -1000000.0f);
   REQUIRE(out.keypoints.at(1).points[16].x == 1.0f);
@@ -438,27 +438,27 @@ TEST_CASE("Replay refuses files it cannot use", "[replay][failure]")
   SECTION("a missing file names the path")
   {
     const std::string path = (dir / "nothing.jsonl").generic_string();
-    REQUIRE_THROWS_WITH(af::Perception(config_for(path, false), false),
+    REQUIRE_THROWS_WITH(tc::Perception(config_for(path, false), false),
                         ContainsSubstring("replay") && ContainsSubstring(path));
   }
 
   SECTION("a file with no frames in it")
   {
     const std::string path = write_lines(dir, "empty.jsonl", {"", "   ", ""});
-    REQUIRE_THROWS_WITH(af::Perception(config_for(path, false), false),
+    REQUIRE_THROWS_WITH(tc::Perception(config_for(path, false), false),
                         ContainsSubstring(path) && ContainsSubstring("no frames"));
   }
 
   SECTION("a directory is not a log")
   {
-    REQUIRE_THROWS_WITH(af::Perception(config_for(dir.generic_string(), false), false),
+    REQUIRE_THROWS_WITH(tc::Perception(config_for(dir.generic_string(), false), false),
                         ContainsSubstring(dir.generic_string()));
   }
 
   SECTION("blank lines between frames are skipped")
   {
     const std::string path = write_lines(dir, "blank.jsonl", {good_line(0), "", good_line(1), ""});
-    af::Perception perception(config_for(path, false), false);
+    tc::Perception perception(config_for(path, false), false);
     REQUIRE(perception.update(frame_at(0, 0.0), {}).keypoints.size() == 1);
     REQUIRE(perception.update(frame_at(1, 0.0), {}).keypoints.size() == 1);
   }
@@ -468,7 +468,7 @@ TEST_CASE("Replay needs a path and refuses parameters it does not know", "[repla
 {
   const auto build = [](const std::string& params_yaml)
   {
-    return af::Perception(af::parse_config("pipeline:\n  input:\n    type: webcam\n  perception:\n"
+    return tc::Perception(tc::parse_config("pipeline:\n  input:\n    type: webcam\n  perception:\n"
                                            "    - type: keypoint_replay\n      name: replay\n" +
                                                params_yaml,
                                            "test"),
@@ -492,7 +492,7 @@ TEST_CASE("Replay refuses files and lines over its limits", "[replay][failure]")
       out << good_line(0) << "\n";
     }
     fs::resize_file(path, 256ULL * 1024 * 1024 + 1);
-    REQUIRE_THROWS_WITH(af::Perception(config_for(path.generic_string(), false), false),
+    REQUIRE_THROWS_WITH(tc::Perception(config_for(path.generic_string(), false), false),
                         ContainsSubstring(path.generic_string()) && ContainsSubstring("256 MB"));
   }
 
@@ -501,7 +501,7 @@ TEST_CASE("Replay refuses files and lines over its limits", "[replay][failure]")
     const std::string padding(1024 * 1024 + 10, 'x');
     const std::string long_line = "{\"index\":1,\"people\":[],\"note\":\"" + padding + "\"}";
     const std::string path = write_lines(dir, "long.jsonl", {good_line(0), long_line, good_line(2)});
-    REQUIRE_THROWS_WITH(af::Perception(config_for(path, false), false),
+    REQUIRE_THROWS_WITH(tc::Perception(config_for(path, false), false),
                         ContainsSubstring(path) && ContainsSubstring("line 2") && ContainsSubstring("1 MB"));
   }
 
@@ -510,7 +510,7 @@ TEST_CASE("Replay refuses files and lines over its limits", "[replay][failure]")
     const std::string padding(1000 * 1000, 'x');
     const std::string long_line = "{\"index\":1,\"people\":[],\"note\":\"" + padding + "\"}";
     const std::string path = write_lines(dir, "near.jsonl", {good_line(0), long_line});
-    REQUIRE_NOTHROW(af::Perception(config_for(path, false), false));
+    REQUIRE_NOTHROW(tc::Perception(config_for(path, false), false));
   }
 
   SECTION("a last line without a newline is read")
@@ -520,7 +520,7 @@ TEST_CASE("Replay refuses files and lines over its limits", "[replay][failure]")
       std::ofstream out(path, std::ios::binary);
       out << good_line(0) << "\n" << good_line(1);
     }
-    af::Perception perception(config_for(path.generic_string(), false), false);
+    tc::Perception perception(config_for(path.generic_string(), false), false);
     REQUIRE(perception.update(frame_at(0, 0.0), {}).keypoints.size() == 1);
     REQUIRE(perception.update(frame_at(1, 0.0), {}).keypoints.size() == 1);
   }
@@ -532,7 +532,7 @@ TEST_CASE("Replay refuses files and lines over its limits", "[replay][failure]")
       std::ofstream out(path, std::ios::binary);
       out << good_line(0) << "\r\n" << good_line(1) << "\r\n";
     }
-    af::Perception perception(config_for(path.generic_string(), false), false);
+    tc::Perception perception(config_for(path.generic_string(), false), false);
     REQUIRE(perception.update(frame_at(0, 0.0), {}).keypoints.size() == 1);
     REQUIRE(perception.update(frame_at(1, 0.0), {}).keypoints.size() == 1);
   }
@@ -542,9 +542,9 @@ TEST_CASE("Replay produces no intents, so it may run beside a controller", "[rep
 {
   const fs::path dir = fresh_dir("controller");
   const std::string path = write_lines(dir, "log.jsonl", {good_line(0)});
-  REQUIRE_FALSE(af::produces_intents("keypoint_replay"));
-  REQUIRE_NOTHROW(af::Perception(config_for(path, false, kController), true));
+  REQUIRE_FALSE(tc::produces_intents("keypoint_replay"));
+  REQUIRE_NOTHROW(tc::Perception(config_for(path, false, kController), true));
   // the gesture module after it still may not
-  REQUIRE_THROWS_WITH(af::Perception(config_for(path, true, kController), true),
+  REQUIRE_THROWS_WITH(tc::Perception(config_for(path, true, kController), true),
                       ContainsSubstring("produces intents"));
 }

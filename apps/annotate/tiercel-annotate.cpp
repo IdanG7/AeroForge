@@ -1,17 +1,17 @@
-// AeroForge-Annotate: draw ground-truth boxes on a recorded clip so a tracker can be scored.
+// Tiercel-Annotate: draw ground-truth boxes on a recorded clip so a tracker can be scored.
 //
-//   aeroforge-annotate <recording-dir | video-file> [--out <groundtruth.jsonl>]
+//   tiercel-annotate <recording-dir | video-file> [--out <groundtruth.jsonl>]
 //
-// Output is the JSON Lines format read by af::load_ground_truth, one line per annotated frame:
+// Output is the JSON Lines format read by tc::load_ground_truth, one line per annotated frame:
 //   {"index": 12, "box": [x, y, w, h]}
 //   {"index": 13, "absent": true}
 //
 // Keys: Right/D next, Left/A previous, Shift = 10 frames, drag = set box, X = target absent,
 //       Delete = clear, C = copy previous box and advance, S = save, Esc = save and quit.
 //
-//   aeroforge-annotate --people <recording-dir | video-file> [--out <people.jsonl>]
+//   tiercel-annotate --people <recording-dir | video-file> [--out <people.jsonl>]
 //
-// Several people per frame, each with an id (format of af::load_people_truth). Default output:
+// Several people per frame, each with an id (format of tc::load_people_truth). Default output:
 // <recording-dir>/people.jsonl, or <video-file>.people.jsonl.
 // Keys: navigation as above. N = new id (becomes active), 1-9 or Tab = choose the active id,
 //       drag = draw the active id's box on this frame, C = copy all boxes from the previous
@@ -20,18 +20,18 @@
 //       O = the active id is the owner from this frame onward, I = interpolate the active id
 //       between its previous box and this one, S = save, Esc = save and quit.
 //
-//   aeroforge-annotate --gestures <recording-dir | video-file> [--out <gestures.jsonl>]
+//   tiercel-annotate --gestures <recording-dir | video-file> [--out <gestures.jsonl>]
 //
-// Windows of frames in which a gesture is made (format of af::load_gesture_truth). Default
+// Windows of frames in which a gesture is made (format of tc::load_gesture_truth). Default
 // output: <recording-dir>/gestures.jsonl, or <video-file>.gestures.jsonl.
 // Keys: navigation as above. 1-4 = gesture label (recall, confirm, point_left, point_right),
 //       [ = window starts at this frame, ] = window ends at this frame (and is added),
 //       Backspace = delete the window(s) under this frame, S = save, Esc = save and quit.
 
-#include "aeroforge/core.hpp"
-#include "aeroforge/evaluation.hpp"
-#include "aeroforge/recording.hpp"
-#include "aeroforge/ui.hpp"
+#include "tiercel/core.hpp"
+#include "tiercel/evaluation.hpp"
+#include "tiercel/recording.hpp"
+#include "tiercel/ui.hpp"
 
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -56,7 +56,7 @@ namespace fs = std::filesystem;
 namespace
 {
 
-using Annotations = std::map<uint64_t, af::GroundTruth>;
+using Annotations = std::map<uint64_t, tc::GroundTruth>;
 
 constexpr int kMinBoxSide = 4;       // drags smaller than this on either side are ignored
 constexpr int kJumpFrames = 10;      // Shift + arrow
@@ -84,7 +84,7 @@ struct Options
 void print_usage()
 {
   std::fprintf(stderr,
-               "Usage: aeroforge-annotate [--people | --gestures] <recording-dir | video-file> "
+               "Usage: tiercel-annotate [--people | --gestures] <recording-dir | video-file> "
                "[--out <file.jsonl>]\n"
                "  Default output: <recording-dir>/groundtruth.jsonl, or <video-file>.groundtruth.jsonl\n"
                "  --people:   several people with ids and the owner; <recording-dir>/people.jsonl, or "
@@ -153,14 +153,14 @@ bool resolve_input(const std::string& path, Input& in, std::string& error)
   std::error_code ec;
   if (fs::is_directory(path, ec))
   {
-    if (!af::is_recording_dir(path))
+    if (!tc::is_recording_dir(path))
     {
       error = "'" + path + "' is a directory but not a recording (no meta.json)";
       return false;
     }
     try
     {
-      const af::Recording rec = af::load_recording(path);
+      const tc::Recording rec = tc::load_recording(path);
       in.video_path = rec.video_path;
       in.recorded_frames = static_cast<int>(rec.frames.size());
     }
@@ -312,7 +312,7 @@ cv::Rect to_rect(const cv::Rect2f& r)
 class KeyEvents
 {
 public:
-  explicit KeyEvents(const af::HUD& hud) : hud_(hud) {}
+  explicit KeyEvents(const tc::HUD& hud) : hud_(hud) {}
 
   // True once when the key goes down.
   bool pressed(int key) { return fire(key, false); }
@@ -349,7 +349,7 @@ private:
     return false;
   }
 
-  const af::HUD& hud_;
+  const tc::HUD& hud_;
   std::map<int, Held> held_;
 };
 
@@ -468,7 +468,7 @@ int run(const Options& opt)
   {
     try
     {
-      ann = af::load_ground_truth(out_path.string());
+      ann = tc::load_ground_truth(out_path.string());
     }
     catch (const std::exception& e)
     {
@@ -482,8 +482,8 @@ int run(const Options& opt)
   const float img_w = static_cast<float>(image_size.width);
   const float img_h = static_cast<float>(image_size.height);
 
-  af::HUD hud{af::HUDConfig{}};
-  if (!hud.init(image_size.width + 40, image_size.height + 210, "AeroForge-Annotate"))
+  tc::HUD hud{tc::HUDConfig{}};
+  if (!hud.init(image_size.width + 40, image_size.height + 210, "Tiercel-Annotate"))
   {
     std::fprintf(stderr, "error: cannot open a window\n");
     return 1;
@@ -551,7 +551,7 @@ int run(const Options& opt)
     const uint64_t key_index = static_cast<uint64_t>(index);
     if (keys.pressed(GLFW_KEY_X))
     {
-      af::GroundTruth truth;
+      tc::GroundTruth truth;
       truth.absent = true;
       ann[key_index] = truth;
       dirty = true;
@@ -588,7 +588,7 @@ int run(const Options& opt)
 
     const ImVec2 img_pos = ImGui::GetCursorScreenPos();
     {
-      af::Frame shown;
+      tc::Frame shown;
       shown.img = current.clone(); // overlays never touch the cached frame
       draw_overlay(shown.img, ann, static_cast<uint64_t>(index), drag);
       hud.render_frame(shown);
@@ -619,7 +619,7 @@ int run(const Options& opt)
         const int h = std::abs(drag.end.y - drag.start.y);
         if (w >= kMinBoxSide && h >= kMinBoxSide)
         {
-          af::GroundTruth truth;
+          tc::GroundTruth truth;
           truth.box = cv::Rect2f(static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(w),
                                  static_cast<float>(h));
           ann[static_cast<uint64_t>(index)] = truth;
@@ -715,7 +715,7 @@ void go_to(Clip& clip, int target, std::string& status)
 }
 
 // Left/Right or A/D, Shift = 10 frames, held keys repeat
-void navigate(Clip& clip, KeyEvents& keys, const af::HUD& hud, std::string& status)
+void navigate(Clip& clip, KeyEvents& keys, const tc::HUD& hud, std::string& status)
 {
   const bool shift = hud.is_key_down(GLFW_KEY_LEFT_SHIFT) || hud.is_key_down(GLFW_KEY_RIGHT_SHIFT);
   const int step = shift ? kJumpFrames : 1;
@@ -779,16 +779,16 @@ cv::Scalar color_for_id(int id)
   return palette[static_cast<size_t>(id) % palette.size()];
 }
 
-void draw_people_overlay(cv::Mat& img, const af::PeopleTruthMap& ann, uint64_t index, int active_id,
+void draw_people_overlay(cv::Mat& img, const tc::PeopleTruthMap& ann, uint64_t index, int active_id,
                          const Drag& drag)
 {
   const auto current = ann.find(index);
   if (current == ann.end())
   {
-    if (const auto prev = af::previous_people_frame(ann, index))
+    if (const auto prev = tc::previous_people_frame(ann, index))
     {
       const cv::Scalar grey(160, 160, 160);
-      for (const af::PersonTruth& p : ann.at(*prev).people)
+      for (const tc::PersonTruth& p : ann.at(*prev).people)
       {
         cv::rectangle(img, to_rect(p.box), grey, 1);
       }
@@ -803,7 +803,7 @@ void draw_people_overlay(cv::Mat& img, const af::PeopleTruthMap& ann, uint64_t i
       cv::putText(img, "NOBODY", cv::Point(20, 56), cv::FONT_HERSHEY_SIMPLEX, 1.4, cv::Scalar(0, 0, 255), 3,
                   cv::LINE_AA);
     }
-    for (const af::PersonTruth& p : current->second.people)
+    for (const tc::PersonTruth& p : current->second.people)
     {
       const cv::Rect box = to_rect(p.box);
       const cv::Scalar color = color_for_id(p.id);
@@ -820,7 +820,7 @@ void draw_people_overlay(cv::Mat& img, const af::PeopleTruthMap& ann, uint64_t i
   }
 }
 
-std::string describe_people(const af::PeopleTruthMap& ann, uint64_t index)
+std::string describe_people(const tc::PeopleTruthMap& ann, uint64_t index)
 {
   const auto it = ann.find(index);
   if (it == ann.end())
@@ -832,7 +832,7 @@ std::string describe_people(const af::PeopleTruthMap& ann, uint64_t index)
     return "nobody visible";
   }
   std::string text = "ids";
-  for (const af::PersonTruth& p : it->second.people)
+  for (const tc::PersonTruth& p : it->second.people)
   {
     text += " " + std::to_string(p.id);
   }
@@ -841,12 +841,12 @@ std::string describe_people(const af::PeopleTruthMap& ann, uint64_t index)
 }
 
 // The ids in the file plus `active`, so Tab can reach an id that has no box yet
-int next_id_after(const af::PeopleTruthMap& ann, int active)
+int next_id_after(const tc::PeopleTruthMap& ann, int active)
 {
   std::set<int> ids = {active};
   for (const auto& entry : ann)
   {
-    for (const af::PersonTruth& p : entry.second.people)
+    for (const tc::PersonTruth& p : entry.second.people)
     {
       ids.insert(p.id);
     }
@@ -866,13 +866,13 @@ int run_people(const Options& opt)
   }
 
   const fs::path out_path = opt.out.empty() ? clip.input.default_people_out : fs::path(opt.out);
-  af::PeopleTruthMap ann;
+  tc::PeopleTruthMap ann;
   std::error_code ec;
   if (fs::exists(out_path, ec))
   {
     try
     {
-      ann = af::load_people_truth(out_path.string());
+      ann = tc::load_people_truth(out_path.string());
     }
     catch (const std::exception& e)
     {
@@ -886,8 +886,8 @@ int run_people(const Options& opt)
   const float img_w = static_cast<float>(image_size.width);
   const float img_h = static_cast<float>(image_size.height);
 
-  af::HUD hud{af::HUDConfig{}};
-  if (!hud.init(image_size.width + 40, image_size.height + 290, "AeroForge-Annotate (people)"))
+  tc::HUD hud{tc::HUDConfig{}};
+  if (!hud.init(image_size.width + 40, image_size.height + 290, "Tiercel-Annotate (people)"))
   {
     std::fprintf(stderr, "error: cannot open a window\n");
     return 1;
@@ -895,12 +895,12 @@ int run_people(const Options& opt)
 
   KeyEvents keys(hud);
   Drag drag;
-  int active_id = af::next_free_person_id(ann) - 1; // the highest id in the file, or 0 for an empty one
+  int active_id = tc::next_free_person_id(ann) - 1; // the highest id in the file, or 0 for an empty one
   if (active_id < 1)
   {
     active_id = 1;
   }
-  int next_new_id = af::next_free_person_id(ann);
+  int next_new_id = tc::next_free_person_id(ann);
   bool dirty = false;
   std::string status = "Drag on the image to draw the active id's box. N = new id";
 
@@ -908,7 +908,7 @@ int run_people(const Options& opt)
   {
     try
     {
-      af::save_people_truth(ann, out_path.string());
+      tc::save_people_truth(ann, out_path.string());
     }
     catch (const std::exception& e)
     {
@@ -925,7 +925,7 @@ int run_people(const Options& opt)
   {
     const auto it = ann.find(frame);
     return it != ann.end() && std::any_of(it->second.people.begin(), it->second.people.end(),
-                                          [&](const af::PersonTruth& p) { return p.id == active_id; });
+                                          [&](const tc::PersonTruth& p) { return p.id == active_id; });
   };
 
   while (!hud.should_close())
@@ -943,7 +943,7 @@ int run_people(const Options& opt)
     // Choosing the active id
     if (keys.pressed(GLFW_KEY_N))
     {
-      next_new_id = std::max(next_new_id, af::next_free_person_id(ann));
+      next_new_id = std::max(next_new_id, tc::next_free_person_id(ann));
       active_id = next_new_id++;
       status = "New id " + std::to_string(active_id) + ": drag to draw its box";
     }
@@ -963,7 +963,7 @@ int run_people(const Options& opt)
     // Edits to this frame
     if (keys.pressed(GLFW_KEY_X))
     {
-      ann[index] = af::PeopleTruth();
+      ann[index] = tc::PeopleTruth();
       dirty = true;
       status = "Marked: nobody visible";
     }
@@ -974,7 +974,7 @@ int run_people(const Options& opt)
     }
     if (keys.pressed(GLFW_KEY_DELETE))
     {
-      if (af::remove_person(ann, active_id, index))
+      if (tc::remove_person(ann, active_id, index))
       {
         dirty = true;
         status = "Removed id " + std::to_string(active_id) + " from this frame";
@@ -986,9 +986,9 @@ int run_people(const Options& opt)
     }
     if (keys.pressed(GLFW_KEY_C))
     {
-      if (const auto prev = af::previous_people_frame(ann, index))
+      if (const auto prev = tc::previous_people_frame(ann, index))
       {
-        af::copy_people_frame(ann, *prev, index);
+        tc::copy_people_frame(ann, *prev, index);
         dirty = true;
         status = "Copied all boxes from frame " + std::to_string(*prev);
         go_to(clip, clip.index + 1, status);
@@ -1002,7 +1002,7 @@ int run_people(const Options& opt)
     {
       if (active_boxed_on(index))
       {
-        af::set_owner_from(ann, active_id, index);
+        tc::set_owner_from(ann, active_id, index);
         dirty = true;
         status =
             "Id " + std::to_string(active_id) + " is the owner from frame " + std::to_string(index) + " on";
@@ -1014,7 +1014,7 @@ int run_people(const Options& opt)
     }
     if (keys.pressed(GLFW_KEY_I))
     {
-      const auto prev = af::previous_frame_with_person(ann, active_id, index);
+      const auto prev = tc::previous_frame_with_person(ann, active_id, index);
       if (!active_boxed_on(index) || !prev)
       {
         status = "Interpolation needs id " + std::to_string(active_id) +
@@ -1026,7 +1026,7 @@ int run_people(const Options& opt)
       }
       else
       {
-        const size_t filled = af::interpolate_person(ann, active_id, *prev, index);
+        const size_t filled = tc::interpolate_person(ann, active_id, *prev, index);
         dirty = true;
         status =
             "Interpolated id " + std::to_string(active_id) + " over " + std::to_string(filled) + " frames";
@@ -1044,7 +1044,7 @@ int run_people(const Options& opt)
 
     const ImVec2 img_pos = ImGui::GetCursorScreenPos();
     {
-      af::Frame shown;
+      tc::Frame shown;
       shown.img = clip.current.clone();
       draw_people_overlay(shown.img, ann, static_cast<uint64_t>(clip.index), active_id, drag);
       hud.render_frame(shown);
@@ -1052,7 +1052,7 @@ int run_people(const Options& opt)
 
     if (const auto box = poll_drag(drag, img_pos, image_size, status))
     {
-      af::set_person_box(ann, active_id, static_cast<uint64_t>(clip.index), cv::Rect2f(*box));
+      tc::set_person_box(ann, active_id, static_cast<uint64_t>(clip.index), cv::Rect2f(*box));
       dirty = true;
       status = "Box set for id " + std::to_string(active_id);
     }
@@ -1087,28 +1087,28 @@ int run_people(const Options& opt)
 // --gestures: windows of frames with a gesture label
 // ──────────────────────────────────────────────────────────────────────────
 
-constexpr std::array<af::IntentKind, 4> kGestureKeys = {
-    af::IntentKind::Recall, af::IntentKind::Confirm, af::IntentKind::PointLeft, af::IntentKind::PointRight};
+constexpr std::array<tc::IntentKind, 4> kGestureKeys = {
+    tc::IntentKind::Recall, tc::IntentKind::Confirm, tc::IntentKind::PointLeft, tc::IntentKind::PointRight};
 
-cv::Scalar color_for_gesture(af::IntentKind kind)
+cv::Scalar color_for_gesture(tc::IntentKind kind)
 {
   switch (kind)
   {
-    case af::IntentKind::Recall:
+    case tc::IntentKind::Recall:
       return cv::Scalar(0, 0, 255);
-    case af::IntentKind::Confirm:
+    case tc::IntentKind::Confirm:
       return cv::Scalar(0, 200, 0);
-    case af::IntentKind::PointLeft:
+    case tc::IntentKind::PointLeft:
       return cv::Scalar(255, 160, 0);
-    case af::IntentKind::PointRight:
+    case tc::IntentKind::PointRight:
       return cv::Scalar(255, 0, 200);
   }
   return cv::Scalar(255, 255, 255);
 }
 
 // A strip along the bottom of the picture: every window, the cursor and a pending start
-void draw_gesture_overlay(cv::Mat& img, const std::vector<af::GestureWindow>& windows, int total, int index,
-                          std::optional<uint64_t> pending_start, af::IntentKind label)
+void draw_gesture_overlay(cv::Mat& img, const std::vector<tc::GestureWindow>& windows, int total, int index,
+                          std::optional<uint64_t> pending_start, tc::IntentKind label)
 {
   const int strip = 16;
   const int y0 = img.rows - strip;
@@ -1116,7 +1116,7 @@ void draw_gesture_overlay(cv::Mat& img, const std::vector<af::GestureWindow>& wi
   { return static_cast<int>(static_cast<double>(frame) * img.cols / std::max(1, total)); };
 
   cv::rectangle(img, cv::Rect(0, y0, img.cols, strip), cv::Scalar(40, 40, 40), cv::FILLED);
-  for (const af::GestureWindow& w : windows)
+  for (const tc::GestureWindow& w : windows)
   {
     cv::rectangle(img, cv::Rect(x_of(w.start), y0, std::max(2, x_of(w.end + 1) - x_of(w.start)), strip),
                   color_for_gesture(w.kind), cv::FILLED);
@@ -1129,14 +1129,14 @@ void draw_gesture_overlay(cv::Mat& img, const std::vector<af::GestureWindow>& wi
   cv::line(img, cv::Point(x_of(static_cast<uint64_t>(index)), y0 - 6),
            cv::Point(x_of(static_cast<uint64_t>(index)), img.rows), cv::Scalar(255, 255, 255), 2);
 
-  cv::putText(img, std::string("label: ") + af::gesture_name(label), cv::Point(10, 24),
+  cv::putText(img, std::string("label: ") + tc::gesture_name(label), cv::Point(10, 24),
               cv::FONT_HERSHEY_SIMPLEX, 0.6, color_for_gesture(label), 2, cv::LINE_AA);
   int line = 0;
-  for (const af::GestureWindow& w : windows)
+  for (const tc::GestureWindow& w : windows)
   {
     if (w.start <= static_cast<uint64_t>(index) && static_cast<uint64_t>(index) <= w.end)
     {
-      cv::putText(img, std::string("IN WINDOW: ") + af::gesture_name(w.kind), cv::Point(10, 56 + 30 * line),
+      cv::putText(img, std::string("IN WINDOW: ") + tc::gesture_name(w.kind), cv::Point(10, 56 + 30 * line),
                   cv::FONT_HERSHEY_SIMPLEX, 0.9, color_for_gesture(w.kind), 2, cv::LINE_AA);
       ++line;
     }
@@ -1154,13 +1154,13 @@ int run_gestures(const Options& opt)
   }
 
   const fs::path out_path = opt.out.empty() ? clip.input.default_gestures_out : fs::path(opt.out);
-  std::vector<af::GestureWindow> windows;
+  std::vector<tc::GestureWindow> windows;
   std::error_code ec;
   if (fs::exists(out_path, ec))
   {
     try
     {
-      windows = af::load_gesture_truth(out_path.string());
+      windows = tc::load_gesture_truth(out_path.string());
     }
     catch (const std::exception& e)
     {
@@ -1174,15 +1174,15 @@ int run_gestures(const Options& opt)
   const float img_w = static_cast<float>(image_size.width);
   const float img_h = static_cast<float>(image_size.height);
 
-  af::HUD hud{af::HUDConfig{}};
-  if (!hud.init(image_size.width + 40, image_size.height + 250, "AeroForge-Annotate (gestures)"))
+  tc::HUD hud{tc::HUDConfig{}};
+  if (!hud.init(image_size.width + 40, image_size.height + 250, "Tiercel-Annotate (gestures)"))
   {
     std::fprintf(stderr, "error: cannot open a window\n");
     return 1;
   }
 
   KeyEvents keys(hud);
-  af::IntentKind label = af::IntentKind::Recall;
+  tc::IntentKind label = tc::IntentKind::Recall;
   std::optional<uint64_t> pending_start;
   bool dirty = false;
   std::string status = "[ marks the start of a gesture, ] its end. 1-4 choose the label";
@@ -1191,7 +1191,7 @@ int run_gestures(const Options& opt)
   {
     try
     {
-      af::save_gesture_truth(windows, out_path.string());
+      tc::save_gesture_truth(windows, out_path.string());
     }
     catch (const std::exception& e)
     {
@@ -1220,7 +1220,7 @@ int run_gestures(const Options& opt)
       if (keys.pressed(GLFW_KEY_1 + static_cast<int>(k)))
       {
         label = kGestureKeys[k];
-        status = std::string("Label: ") + af::gesture_name(label);
+        status = std::string("Label: ") + tc::gesture_name(label);
       }
     }
     if (keys.pressed(GLFW_KEY_LEFT_BRACKET))
@@ -1241,20 +1241,20 @@ int run_gestures(const Options& opt)
       }
       else
       {
-        af::GestureWindow w;
+        tc::GestureWindow w;
         w.start = *pending_start;
         w.end = index;
         w.kind = label;
-        af::add_gesture_window(windows, w);
+        tc::add_gesture_window(windows, w);
         pending_start.reset();
         dirty = true;
-        status = std::string("Added ") + af::gesture_name(label) + " " + std::to_string(w.start) + " to " +
+        status = std::string("Added ") + tc::gesture_name(label) + " " + std::to_string(w.start) + " to " +
                  std::to_string(w.end);
       }
     }
     if (keys.pressed(GLFW_KEY_BACKSPACE))
     {
-      const size_t removed = af::remove_gesture_windows_at(windows, index);
+      const size_t removed = tc::remove_gesture_windows_at(windows, index);
       if (removed > 0)
       {
         dirty = true;
@@ -1275,7 +1275,7 @@ int run_gestures(const Options& opt)
     ImGui::SetNextWindowSize(ImVec2(img_w + 20.0f, img_h + 230.0f), ImGuiCond_Always);
     ImGui::Begin("Camera Feed", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
     {
-      af::Frame shown;
+      tc::Frame shown;
       shown.img = clip.current.clone();
       draw_gesture_overlay(shown.img, windows, clip.total, clip.index, pending_start, label);
       hud.render_frame(shown);
@@ -1283,7 +1283,7 @@ int run_gestures(const Options& opt)
 
     ImGui::Text("Frame %d / %d   (index %d of 0..%d)", clip.index + 1, clip.total, clip.index,
                 clip.total - 1);
-    ImGui::Text("Label: %s%s", af::gesture_name(label),
+    ImGui::Text("Label: %s%s", tc::gesture_name(label),
                 pending_start ? ("   window start: " + std::to_string(*pending_start)).c_str() : "");
     ImGui::Text("Windows: %zu%s", windows.size(), dirty ? "   [unsaved]" : "");
     ImGui::Text("File: %s", out_path.string().c_str());

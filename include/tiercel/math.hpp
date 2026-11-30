@@ -3,7 +3,7 @@
 #include <Eigen/Core>
 #include <Eigen/Dense>
 
-namespace af
+namespace tc
 {
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -88,4 +88,4 @@ private:
   double r_;
 };
 
-} // namespace af
+} // namespace tc

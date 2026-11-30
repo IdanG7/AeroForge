@@ -7,8 +7,8 @@
       "hidden": true,
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/vcpkg/scripts/buildsystems/vcpkg.cmake",
-        "AEROFORGE_WITH_DJI": "OFF",
-        "AEROFORGE_WITH_IMGUI": "ON"
+        "TIERCEL_WITH_DJI": "OFF",
+        "TIERCEL_WITH_IMGUI": "ON"
       }
     },
     {
@@ -46,7 +46,7 @@
       "binaryDir": "build/mac-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "AEROFORGE_ENABLE_SANITIZERS": "ON"
+        "TIERCEL_ENABLE_SANITIZERS": "ON"
       },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
     },
@@ -67,7 +67,7 @@
       "binaryDir": "build/linux-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "AEROFORGE_ENABLE_SANITIZERS": "ON"
+        "TIERCEL_ENABLE_SANITIZERS": "ON"
       },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
     },
@@ -76,7 +76,7 @@
       "displayName": "Linux, Ninja, no GUI (for CI and servers)",
       "inherits": "linux-rel",
       "binaryDir": "build/linux-headless",
-      "cacheVariables": { "AEROFORGE_WITH_IMGUI": "OFF" }
+      "cacheVariables": { "TIERCEL_WITH_IMGUI": "OFF" }
     }
   ],
   "buildPresets": [

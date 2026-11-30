@@ -12,13 +12,13 @@
 // update() and count() depends on the people around now, not on how long the run has been.
 // See people_counter.cpp for what "finished" means and why the answer does not change.
 
-#include "aeroforge/core.hpp"
+#include "tiercel/core.hpp"
 
 #include <cstddef>
 #include <map>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 struct PeopleCounterParams
@@ -82,4 +82,4 @@ private:
   bool seen_any_{false};
 };
 
-} // namespace af
+} // namespace tc

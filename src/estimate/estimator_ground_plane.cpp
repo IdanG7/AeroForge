@@ -1,10 +1,10 @@
-#include "aeroforge/modules.hpp"
+#include "tiercel/modules.hpp"
 
 #include <cmath>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 
 void validate_intrinsics(const CameraIntrinsics& k, const char* who); // estimator_size_based.cpp
@@ -101,4 +101,4 @@ std::unique_ptr<IEstimator> make_ground_plane_estimator(const CameraIntrinsics& 
   return std::make_unique<GroundPlaneEstimator>(intrinsics, camera_tilt_deg);
 }
 
-} // namespace af
+} // namespace tc

@@ -6,7 +6,7 @@
 #include <opencv2/core.hpp>
 #include <vector>
 
-namespace af::person_yolox
+namespace tc::person_yolox
 {
 
 // Where a frame sits in the square network input: scaled by `scale` (aspect ratio kept),
@@ -38,4 +38,4 @@ struct Candidate
 std::vector<Candidate> decode_person_rows(const cv::Mat& rows, int input_size, float score_threshold,
                                           int& rejected);
 
-} // namespace af::person_yolox
+} // namespace tc::person_yolox

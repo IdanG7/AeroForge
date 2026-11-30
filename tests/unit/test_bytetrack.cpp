@@ -1,7 +1,7 @@
 #include "../support/synthetic_people.hpp"
-#include "aeroforge/assignment.hpp"
-#include "aeroforge/config.hpp"
-#include "aeroforge/modules.hpp"
+#include "tiercel/assignment.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/modules.hpp"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -23,14 +23,14 @@ namespace
 
 constexpr double kDt = 1.0 / 30.0;
 
-af::ModuleConfig config(af::ConfigMap params = {})
+tc::ModuleConfig config(tc::ConfigMap params = {})
 {
   return {"tracker", "bytetrack", std::move(params)};
 }
 
-af::Detection det(int x, int y, int w, int h, float score)
+tc::Detection det(int x, int y, int w, int h, float score)
 {
-  af::Detection d;
+  tc::Detection d;
   d.bbox = {x, y, w, h};
   d.centroid = {x + w / 2.0f, y + h / 2.0f};
   d.score = score;
@@ -38,7 +38,7 @@ af::Detection det(int x, int y, int w, int h, float score)
 }
 
 // Person walking right at 60 px/s (2 px per frame at 30 fps)
-af::Detection walker(int frame, float score = 0.9f)
+tc::Detection walker(int frame, float score = 0.9f)
 {
   return det(200 + 2 * frame, 150, 80, 200, score);
 }
@@ -50,7 +50,7 @@ double iou(const cv::Rect& a, const cv::Rect& b)
   return uni > 0.0 ? inter / uni : 0.0;
 }
 
-void require_ordered_unique_ids(const std::vector<af::Detection>& out)
+void require_ordered_unique_ids(const std::vector<tc::Detection>& out)
 {
   for (size_t i = 1; i < out.size(); ++i)
   {
@@ -64,7 +64,7 @@ TEST_CASE("Bytetrack parameters are validated", "[bytetrack][config]")
 {
   SECTION("the defaults are accepted and the tracker names itself")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     REQUIRE(std::string(t->name()) == "bytetrack");
   }
 
@@ -73,7 +73,7 @@ TEST_CASE("Bytetrack parameters are validated", "[bytetrack][config]")
     struct Case
     {
       const char* key;
-      af::ConfigValue value;
+      tc::ConfigValue value;
     };
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const std::vector<Case> cases = {
@@ -102,9 +102,9 @@ TEST_CASE("Bytetrack parameters are validated", "[bytetrack][config]")
     for (const auto& c : cases)
     {
       INFO("key " << c.key);
-      af::ConfigMap params{{c.key, c.value}};
-      REQUIRE_THROWS_AS(af::make_bytetrack_tracker(config(params)), std::invalid_argument);
-      REQUIRE_THROWS_WITH(af::make_bytetrack_tracker(config(params)),
+      tc::ConfigMap params{{c.key, c.value}};
+      REQUIRE_THROWS_AS(tc::make_bytetrack_tracker(config(params)), std::invalid_argument);
+      REQUIRE_THROWS_WITH(tc::make_bytetrack_tracker(config(params)),
                           ContainsSubstring("bytetrack") && ContainsSubstring(c.key));
     }
   }
@@ -112,14 +112,14 @@ TEST_CASE("Bytetrack parameters are validated", "[bytetrack][config]")
   SECTION("integer and floating-point spellings are both accepted")
   {
     REQUIRE_NOTHROW(
-        af::make_bytetrack_tracker(config({{"min_hits", 2}, {"max_tracks", 10.0}, {"high_thresh", 1}})));
+        tc::make_bytetrack_tracker(config({{"min_hits", 2}, {"max_tracks", 10.0}, {"high_thresh", 1}})));
   }
 }
 
 TEST_CASE("A single steady person gets one id that never changes and appears after min_hits frames",
           "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config());
+  auto t = tc::make_bytetrack_tracker(config());
   REQUIRE(t->update(kDt, {walker(0)}).empty());
   REQUIRE(t->update(kDt, {walker(1)}).empty());
 
@@ -134,7 +134,7 @@ TEST_CASE("A single steady person gets one id that never changes and appears aft
       REQUIRE(id >= 0);
     }
     REQUIRE(out[0].id == id);
-    REQUIRE(out[0].validity == af::Validity::Fresh);
+    REQUIRE(out[0].validity == tc::Validity::Fresh);
     REQUIRE(out[0].score == 0.9f);
     REQUIRE(iou(out[0].bbox, walker(f).bbox) > 0.8);
     REQUIRE(std::abs(out[0].centroid.x - (out[0].bbox.x + out[0].bbox.width / 2.0f)) <= 1.0f);
@@ -144,7 +144,7 @@ TEST_CASE("A single steady person gets one id that never changes and appears aft
 TEST_CASE("A track coasts as Predicted through a one second occlusion and comes back with the same id",
           "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config());
+  auto t = tc::make_bytetrack_tracker(config());
   int id = -1;
   int f = 0;
   for (; f < 30; ++f)
@@ -162,7 +162,7 @@ TEST_CASE("A track coasts as Predicted through a one second occlusion and comes 
     const auto out = t->update(kDt, {});
     REQUIRE(out.size() == 1);
     REQUIRE(out[0].id == id);
-    REQUIRE(out[0].validity == af::Validity::Predicted);
+    REQUIRE(out[0].validity == tc::Validity::Predicted);
     REQUIRE(out[0].score == 0.9f);
     // The prediction keeps walking with the person
     REQUIRE(iou(out[0].bbox, walker(f).bbox) > 0.5);
@@ -171,12 +171,12 @@ TEST_CASE("A track coasts as Predicted through a one second occlusion and comes 
   const auto back = t->update(kDt, {walker(f)});
   REQUIRE(back.size() == 1);
   REQUIRE(back[0].id == id);
-  REQUIRE(back[0].validity == af::Validity::Fresh);
+  REQUIRE(back[0].validity == tc::Validity::Fresh);
 }
 
 TEST_CASE("A coasting track is dropped after max_coast_s and a returning person gets a new id", "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config({{"max_coast_s", 5 * kDt}}));
+  auto t = tc::make_bytetrack_tracker(config({{"max_coast_s", 5 * kDt}}));
   int id = -1;
   for (int f = 0; f < 10; ++f)
   {
@@ -214,7 +214,7 @@ TEST_CASE("The coast limit is a time: the same occlusion is survived at 30 and a
     INFO(fps << " fps");
     const double dt = 1.0 / fps;
     const int step = 30 / fps; // walker() frames per update, so the walking speed is the same
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     int id = -1;
     int f = 0;
     for (; f < 30; f += step)
@@ -245,7 +245,7 @@ TEST_CASE("The coast limit is a time: the same occlusion is survived at 30 and a
 
 TEST_CASE("Frames with an unusable time step still count against the coast limit", "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config());
+  auto t = tc::make_bytetrack_tracker(config());
   for (int f = 0; f < 10; ++f)
   {
     t->update(kDt, {walker(f)});
@@ -264,7 +264,7 @@ TEST_CASE("advance() moves tracks on prediction without confirming, missing or d
 {
   SECTION("a person detected on every third frame gets one id and stays close to the truth")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     int id = -1;
     for (int f = 0; f < 150; ++f)
     {
@@ -281,7 +281,7 @@ TEST_CASE("advance() moves tracks on prediction without confirming, missing or d
         id = out[0].id;
       }
       REQUIRE(out[0].id == id);
-      REQUIRE(out[0].validity == (detect ? af::Validity::Fresh : af::Validity::Predicted));
+      REQUIRE(out[0].validity == (detect ? tc::Validity::Fresh : tc::Validity::Predicted));
       if (f >= 30) // once the velocity has settled
       {
         REQUIRE(iou(out[0].bbox, walker(f).bbox) > 0.8);
@@ -291,7 +291,7 @@ TEST_CASE("advance() moves tracks on prediction without confirming, missing or d
 
   SECTION("a tentative track survives the frames in between, a one-off false positive still dies")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     t->update(kDt, {walker(0)});
     t->advance(kDt);
     t->advance(kDt);
@@ -304,19 +304,19 @@ TEST_CASE("advance() moves tracks on prediction without confirming, missing or d
 
   SECTION("a low-score detection still keeps a track that was matched on the previous detection frame")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     for (int f = 0; f < 30; ++f)
     {
       f % 3 == 0 ? t->update(kDt, {walker(f)}) : t->advance(kDt);
     }
     const auto out = t->update(kDt, {walker(30, 0.3f)});
     REQUIRE(out.size() == 1);
-    REQUIRE(out[0].validity == af::Validity::Fresh);
+    REQUIRE(out[0].validity == tc::Validity::Fresh);
   }
 
   SECTION("time without a match adds up over advance() too, so a lost track is dropped on time")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     for (int f = 0; f < 10; ++f)
     {
       t->update(kDt, {walker(f)});
@@ -332,7 +332,7 @@ TEST_CASE("advance() moves tracks on prediction without confirming, missing or d
 
   SECTION("a bad time step does not corrupt the tracks")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     for (int f = 0; f < 10; ++f)
     {
       t->update(kDt, {walker(f)});
@@ -351,7 +351,7 @@ TEST_CASE("A low-score detection keeps an existing track alive but never starts 
 {
   SECTION("keeps alive")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     int id = -1;
     int f = 0;
     for (; f < 10; ++f)
@@ -367,14 +367,14 @@ TEST_CASE("A low-score detection keeps an existing track alive but never starts 
       const auto out = t->update(kDt, {walker(f, 0.3f)});
       REQUIRE(out.size() == 1);
       REQUIRE(out[0].id == id);
-      REQUIRE(out[0].validity == af::Validity::Fresh);
+      REQUIRE(out[0].validity == tc::Validity::Fresh);
       REQUIRE(out[0].score == 0.3f);
     }
   }
 
   SECTION("never starts")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     for (int f = 0; f < 60; ++f)
     {
       REQUIRE(t->update(kDt, {walker(f, 0.3f)}).empty());
@@ -383,24 +383,24 @@ TEST_CASE("A low-score detection keeps an existing track alive but never starts 
 
   SECTION("below low_thresh it does not even keep a track alive")
   {
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     for (int f = 0; f < 10; ++f)
     {
       t->update(kDt, {walker(f)});
     }
     const auto out = t->update(kDt, {walker(10, 0.05f)});
     REQUIRE(out.size() == 1);
-    REQUIRE(out[0].validity == af::Validity::Predicted);
+    REQUIRE(out[0].validity == tc::Validity::Predicted);
   }
 }
 
 TEST_CASE("An isolated one-frame high-score false positive never becomes a track", "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config());
+  auto t = tc::make_bytetrack_tracker(config());
   std::set<int> ids;
   for (int f = 0; f < 60; ++f)
   {
-    std::vector<af::Detection> dets{walker(f)};
+    std::vector<tc::Detection> dets{walker(f)};
     if (f % 7 == 3)
     {
       // A different place every time
@@ -416,10 +416,10 @@ TEST_CASE("An isolated one-frame high-score false positive never becomes a track
 
 TEST_CASE("The number of tracks is capped by max_tracks", "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config({{"max_tracks", 2}}));
+  auto t = tc::make_bytetrack_tracker(config({{"max_tracks", 2}}));
   for (int f = 0; f < 10; ++f)
   {
-    std::vector<af::Detection> dets;
+    std::vector<tc::Detection> dets;
     for (int p = 0; p < 5; ++p)
     {
       dets.push_back(det(50 + 220 * p + f, 100, 80, 200, 0.9f));
@@ -430,7 +430,7 @@ TEST_CASE("The number of tracks is capped by max_tracks", "[bytetrack]")
 
 TEST_CASE("After reset the tracker is empty and ids keep increasing", "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config());
+  auto t = tc::make_bytetrack_tracker(config());
   int first = -1;
   for (int f = 0; f < 5; ++f)
   {
@@ -450,14 +450,14 @@ TEST_CASE("After reset the tracker is empty and ids keep increasing", "[bytetrac
 
 TEST_CASE("A time step of zero, negative, NaN or infinity does not crash or corrupt the track", "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config());
+  auto t = tc::make_bytetrack_tracker(config());
   const double bad[] = {0.0, -0.5, std::numeric_limits<double>::quiet_NaN(),
                         std::numeric_limits<double>::infinity()};
   int id = -1;
   for (int f = 0; f < 80; ++f)
   {
     const double dt = f >= 10 && f % 5 == 0 ? bad[(f / 5) % 4] : kDt;
-    const auto out = t->update(dt, f % 11 == 0 ? std::vector<af::Detection>{} : std::vector{walker(f)});
+    const auto out = t->update(dt, f % 11 == 0 ? std::vector<tc::Detection>{} : std::vector{walker(f)});
     for (const auto& d : out)
     {
       REQUIRE(std::isfinite(d.centroid.x));
@@ -476,9 +476,9 @@ TEST_CASE("A time step of zero, negative, NaN or infinity does not crash or corr
 
 TEST_CASE("Detections with an empty box are ignored", "[bytetrack]")
 {
-  auto t = af::make_bytetrack_tracker(config({{"min_hits", 1}}));
+  auto t = tc::make_bytetrack_tracker(config({{"min_hits", 1}}));
   REQUIRE(t->update(kDt, {det(10, 10, 0, 50, 0.9f), det(10, 10, 50, -5, 0.9f)}).empty());
-  af::Detection nan_score = walker(0);
+  tc::Detection nan_score = walker(0);
   nan_score.score = std::numeric_limits<float>::quiet_NaN();
   REQUIRE(t->update(kDt, {nan_score}).empty());
 }
@@ -496,7 +496,7 @@ struct Metrics
 
 // Pair truth with output by IoU >= 0.5 (cost 1 - IoU <= 0.5). A truth id whose matched
 // output id differs from the one it last had counts as one ID switch.
-void score_frame(const std::vector<synth_people::TruthBox>& truth, const std::vector<af::Detection>& out,
+void score_frame(const std::vector<synth_people::TruthBox>& truth, const std::vector<tc::Detection>& out,
                  std::map<int, int>& last_output_id, Metrics& m)
 {
   std::vector<std::vector<double>> cost(truth.size(), std::vector<double>(out.size()));
@@ -507,7 +507,7 @@ void score_frame(const std::vector<synth_people::TruthBox>& truth, const std::ve
       cost[i][j] = 1.0 - iou(truth[i].box, out[j].bbox);
     }
   }
-  const auto pairs = af::solve_assignment(cost, 0.5);
+  const auto pairs = tc::solve_assignment(cost, 0.5);
   m.truth_boxes += static_cast<long>(truth.size());
   long matched = 0;
   for (size_t i = 0; i < truth.size(); ++i)
@@ -540,7 +540,7 @@ Metrics run_scenes(int detect_every, double& update_s, long& updates)
     opt.people = 3 + static_cast<int>(seed % 4); // 3 to 6 people
     const auto scene = synth_people::make_scene(opt);
 
-    auto t = af::make_bytetrack_tracker(config());
+    auto t = tc::make_bytetrack_tracker(config());
     std::map<int, int> last_output_id;
     std::set<int> live_before;
     int max_id = -1;

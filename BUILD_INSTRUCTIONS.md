@@ -36,8 +36,8 @@ vcpkg is not part of the repository. Clone it into `vcpkg/` (ignored by Git) at 
 the dependencies were last tested with:
 
 ```bash
-git clone https://github.com/IdanG7/AeroForge.git
-cd AeroForge
+git clone https://github.com/IdanG7/Tiercel.git
+cd Tiercel
 git clone https://github.com/microsoft/vcpkg.git vcpkg
 git -C vcpkg checkout adf54cf279585302d29f6789b85f56a9c4b7c75b
 ```
@@ -92,13 +92,13 @@ Executables are in `build/<preset>/bin/` (`bin/RelWithDebInfo/` with Visual Stud
 
 ```powershell
 # GUI, webcam, click-and-drag target selection
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_interactive.yml
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_interactive.yml
 
 # GUI, replaying a video file
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_interactive.yml --input path\to\clip.mp4
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_interactive.yml --input path\to\clip.mp4
 
 # No window: replay a file, follow the region x,y,w,h from the first frame, print a JSON report
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --headless --config configs\track_interactive.yml --input path\to\clip.avi --roi 100,120,64,64
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --headless --config configs\track_interactive.yml --input path\to\clip.avi --roi 100,120,64,64
 ```
 
 `--help` lists all options. Run from the repository root so relative paths in configs
@@ -112,11 +112,11 @@ works because OpenCV decodes it itself.
 
 | CMake option | Default | Meaning |
 |--------------|---------|---------|
-| `AEROFORGE_WITH_IMGUI` | `ON` | Build the GUI (GLFW + OpenGL + Dear ImGui). `OFF` gives a headless-only application |
-| `AEROFORGE_BUILD_TESTS` | `ON` | Build tests |
-| `AEROFORGE_BUILD_APPS` | `ON` | Build `aeroforge-track` and `demo_viewer` |
-| `AEROFORGE_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan, Clang/GCC Debug builds only |
-| `AEROFORGE_WITH_DJI` | `OFF` | Not available: configuring with `ON` stops with an explanation |
+| `TIERCEL_WITH_IMGUI` | `ON` | Build the GUI (GLFW + OpenGL + Dear ImGui). `OFF` gives a headless-only application |
+| `TIERCEL_BUILD_TESTS` | `ON` | Build tests |
+| `TIERCEL_BUILD_APPS` | `ON` | Build `tiercel-track` and `demo_viewer` |
+| `TIERCEL_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan, Clang/GCC Debug builds only |
+| `TIERCEL_WITH_DJI` | `OFF` | Not available: configuring with `ON` stops with an explanation |
 
 Warnings are errors (`/W4 /WX`, `-Wall -Wextra -Werror -pedantic`).
 

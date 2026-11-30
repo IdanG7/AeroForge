@@ -7,7 +7,7 @@
 #include <optional>
 #include <string>
 
-namespace af
+namespace tc
 {
 
 // Single place where a velocity command is allowed, limited or refused.
@@ -79,4 +79,4 @@ constexpr const char* to_string(SafetyGate::State s)
   return "?";
 }
 
-} // namespace af
+} // namespace tc

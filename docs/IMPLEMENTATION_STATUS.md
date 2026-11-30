@@ -38,7 +38,7 @@ tracking / replay / pipeline 5) and 6 application smoke tests.
 
 ## Application checks
 
-All with `build/win-rel/bin/RelWithDebInfo/aeroforge-track.exe`, config
+All with `build/win-rel/bin/RelWithDebInfo/tiercel-track.exe`, config
 `configs/track_interactive.yml`.
 
 | Check | Result |
@@ -63,7 +63,7 @@ requested after the frame size, otherwise 10 FPS.
 
 What was added: recording of a run to a directory and replay of it (`--record`, a recording
 directory as `--input`, `--replay-events`), scoring against ground-truth boxes (`--eval`,
-`--eval-min-auc`), the `aeroforge-annotate` tool, and a second tracker (`type: vit`, OpenCV
+`--eval-min-auc`), the `tiercel-annotate` tool, and a second tracker (`type: vit`, OpenCV
 TrackerVit, `configs/track_vit.yml`, model in `models/`). `vcpkg.json` now builds OpenCV with
 the `dnn` feature. Design: `plans/v0.2.0-recording-and-evaluation.md`.
 
@@ -71,7 +71,7 @@ Environment: Windows 11 x64, Visual Studio 2022, preset `win-rel`, RelWithDebInf
 
 | Check | Result |
 |-------|--------|
-| Test suite | **64 of 64 passed** in both Release (`win-tests`) and Debug (`win-debug-tests`) on Windows, including `smoke.replay_and_score_vit`. New and changed sources also compile with GCC 13 `-Wall -Wextra -Werror -pedantic` (syntax check only, not linked or run; `aeroforge-annotate` could not be checked that way) |
+| Test suite | **64 of 64 passed** in both Release (`win-tests`) and Debug (`win-debug-tests`) on Windows, including `smoke.replay_and_score_vit`. New and changed sources also compile with GCC 13 `-Wall -Wextra -Werror -pedantic` (syntax check only, not linked or run; `tiercel-annotate` could not be checked that way) |
 | Synthetic 90-frame fixture (a 64 px textured square moving on a plain background), recorded, replayed from the Motion-JPEG recording and scored with `--eval`; identical on repeated runs: template tracker (`configs/track_interactive.yml`) | tracked fraction 1.000, mean IoU 0.890, success AUC 0.868 (maximum possible 0.952), precision at 20 px 1.000, mean centre error 2.26 px, 95th percentile 5.86 px, 0 losses, detect time p50 about 1.7 ms |
 | Same clip, `vit` tracker (`configs/track_vit.yml`) | tracked fraction 1.000, mean IoU 0.801, success AUC 0.784, precision at 20 px 1.000, mean centre error 4.56 px, 95th percentile 8.38 px, 0 losses, detect time p50 about 4.7 ms on the CPU |
 
@@ -83,7 +83,7 @@ tracker loses a finger after 2 to 10 s) is still unmeasured and still open.
 Not verified:
 
 - The new code on macOS and Linux: not built there, and CI has not run on this branch.
-- `aeroforge-annotate` in use: it was compiled, but a person has not used it.
+- `tiercel-annotate` in use: it was compiled, but a person has not used it.
 - TrackerVit on any OpenCV version other than 4.11. The workaround for the 4.11 input
   normalisation bug (opencv issue 30164) is compiled in only for 4.11; other versions log a
   warning.
@@ -98,9 +98,9 @@ branch `feat/stage-b0-scaffolding`, not merged): the perception runner, the conf
 native multi-person tracker (`bytetrack`); owner lock by a worn ArUco tag; body pose (MediaPipe
 pose or RTMPose through `cv::dnn`); a people count as a range; arm gestures that produce
 intents only; keypoint replay; a perception log; scoring for several people and for gestures
-(`--eval-people`, `--eval-gestures`, `--gate`, and `aeroforge-annotate --people` /
+(`--eval-people`, `--eval-gestures`, `--gate`, and `tiercel-annotate --people` /
 `--gestures`); `tools/fetch_models.cmake` with the manifests in `models/`; SHA-256 and
-Hungarian assignment in `include/aeroforge/`. Design: `plans/stage-b-perception.md`.
+Hungarian assignment in `include/tiercel/`. Design: `plans/stage-b-perception.md`.
 Architecture: `ARCHITECTURE.md`, "Perception layer".
 
 Environment: Windows 11 x64, Visual Studio 2022, Intel Core i5-11600K (CPU only), preset
@@ -108,7 +108,7 @@ Environment: Windows 11 x64, Visual Studio 2022, Intel Core i5-11600K (CPU only)
 
 | Check | Result |
 |-------|--------|
-| Test suite on the integrated tree | **283 tests, 0 failed, 1 skipped.** The skipped one is the RTMPose accuracy test: that model needs a manual download and was not installed. New and changed sources also compile under GCC 13 `-Wall -Wextra -Werror -pedantic` (compile check only, not linked or run; `aeroforge-annotate` could not be checked that way) |
+| Test suite on the integrated tree | **283 tests, 0 failed, 1 skipped.** The skipped one is the RTMPose accuracy test: that model needs a manual download and was not installed. New and changed sources also compile under GCC 13 `-Wall -Wextra -Werror -pedantic` (compile check only, not linked or run; `tiercel-annotate` could not be checked that way) |
 | Debug run of the final tree | same result: 0 failed, 1 skipped (`win-debug-tests`, Windows x64, 2026-11-30) |
 | Person detector, YOLOX-s from OpenCV Zoo through `cv::dnn` (OpenCV 4.11): **7 CC0 still images, 11 hand-annotated people** | loads and runs with no extra dependency. 11 of 11 found, 0 false detections, at IoU 0.5. Median detect time **196 ms per frame** at 640 input in the application (about 5 frames per second). Feeds RGB as the Zoo demos do; RGB against BGR could not be told apart on this set |
 | Multi-person tracker (native ByteTrack-style): **20 seeded synthetic scenes, 27,000 true boxes** | recall 0.990, 10 identity switches, 14 false outputs, about 7 microseconds per update, with the coast limit of 1.5 seconds (`max_coast_s`). All 10 switches are swaps while two boxes overlap. With the earlier limit of 30 frames: recall 0.988, 20 switches, 13 false outputs |
@@ -130,7 +130,7 @@ Not verified:
   still images; everything else is synthetic.
 - The full chain on a clip with people in it.
 - macOS and Linux builds: CI has not run on this branch.
-- `aeroforge-annotate --people` and `--gestures` beyond starting up: no key or mouse
+- `tiercel-annotate --people` and `--gestures` beyond starting up: no key or mouse
   interaction was exercised.
 - Gesture recognition on real keypoints, and gesture range in metres.
 - Detector accuracy on small or distant people, or from above.
@@ -198,9 +198,9 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 
 | Subsystem | State | Notes |
 |-----------|-------|-------|
-| `aeroforge-track` headless mode and JSON report | Verified | |
-| `aeroforge-track` GUI | Partial | Starts, renders, exits cleanly. Interaction not checked by a person. Video drawn 1:1, no scaling |
-| `aeroforge-annotate` (ground-truth box tool) | Partial | Compiles. Interactive use not tested by a person. Shows the image 1:1, no scaling. The `--people` and `--gestures` modes were started; no key or mouse interaction was exercised |
+| `tiercel-track` headless mode and JSON report | Verified | |
+| `tiercel-track` GUI | Partial | Starts, renders, exits cleanly. Interaction not checked by a person. Video drawn 1:1, no scaling |
+| `tiercel-annotate` (ground-truth box tool) | Partial | Compiles. Interactive use not tested by a person. Shows the image 1:1, no scaling. The `--people` and `--gestures` modes were started; no key or mouse interaction was exercised |
 | `demo_viewer` | Unverified | Builds; not run in this pass |
 | Panels for logs, configuration editing, recording | Missing | Recording is by command-line flag `--record` only |
 
@@ -208,7 +208,7 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 
 | Subsystem | State | Notes |
 |-----------|-------|-------|
-| DJI desktop backend (`AEROFORGE_WITH_DJI`) | Obsolete | Pointed at a file that never existed; the option now stops the configure with an explanation |
+| DJI desktop backend (`TIERCEL_WITH_DJI`) | Obsolete | Pointed at a file that never existed; the option now stops the configure with an explanation |
 | DJI Mini 2 compatibility | Researched only | `HARDWARE_COMPATIBILITY.md`; nothing tested |
 | iOS SDK feasibility prototype | **Blocked** | Needs the MacBook, Xcode, the iPhone, a DJI developer account and the aircraft |
 | iOS bridge app, drone video and telemetry ingest | Missing | Not started, by design, until the feasibility test passes |
@@ -280,7 +280,7 @@ Not covered by that review: the CMake files, the two detectors and the Python wr
 
 ## Checklist for a person at the machine (about ten minutes)
 
-Run `.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_interactive.yml`
+Run `.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_interactive.yml`
 and note what happens:
 
 1. Does the window fit the screen, with the video on the left and four panels on the right?

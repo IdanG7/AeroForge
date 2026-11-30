@@ -8,7 +8,7 @@
 #include <optional>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -101,4 +101,4 @@ struct ISink : IProcessor
   virtual void consume(const Frame& frame) = 0;
 };
 
-} // namespace af
+} // namespace tc

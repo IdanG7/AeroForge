@@ -1,13 +1,13 @@
 #pragma once
 
-#include "aeroforge/core.hpp"
-#include "aeroforge/plugin.hpp"
+#include "tiercel/core.hpp"
+#include "tiercel/plugin.hpp"
 
 #include <memory>
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 /**
@@ -104,4 +104,4 @@ std::unique_ptr<PyTrackingDetector> make_pytracking_detector(const std::string& 
                                                              const std::string& tracker_name = "dimp",
                                                              const std::string& python_cmd = "python3");
 
-} // namespace af
+} // namespace tc

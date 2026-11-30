@@ -1,11 +1,11 @@
-#include "aeroforge/modules.hpp"
+#include "tiercel/modules.hpp"
 
 #include <algorithm>
 #include <opencv2/objdetect/aruco_detector.hpp>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -81,4 +81,4 @@ std::unique_ptr<IDetector> make_aruco_detector(int dict_id)
   return std::make_unique<ArUcoDetector>(dict_id);
 }
 
-} // namespace af
+} // namespace tc

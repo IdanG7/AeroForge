@@ -31,12 +31,12 @@
 //   long enough to ignore every stretch (about 1.6 s here) costs missed recalls on lost
 //   keypoints. A false recall is a stop request, the safe way to be wrong. See the B7 report.
 
-#include "aeroforge/perception.hpp"
+#include "tiercel/perception.hpp"
 
 #include <map>
 #include <optional>
 
-namespace af::gesture
+namespace tc::gesture
 {
 
 enum class Pose
@@ -175,4 +175,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace af::gesture
+} // namespace tc::gesture

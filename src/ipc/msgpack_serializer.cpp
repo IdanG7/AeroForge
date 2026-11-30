@@ -1,11 +1,11 @@
-// Copyright (c) 2025 AeroForge
+// Copyright (c) 2025 Tiercel
 // SPDX-License-Identifier: MIT
 
-#include "aeroforge/ipc/msgpack_serializer.hpp"
+#include "tiercel/ipc/msgpack_serializer.hpp"
 
 #include <spdlog/spdlog.h>
 
-namespace af
+namespace tc
 {
 namespace ipc
 {
@@ -207,4 +207,4 @@ bool MessagePackSerializer::deserialize_update_response(const std::vector<uint8_
 }
 
 } // namespace ipc
-} // namespace af
+} // namespace tc

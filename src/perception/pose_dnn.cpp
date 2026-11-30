@@ -43,8 +43,8 @@
 //   3. A warning is logged once per run (not per frame, and not again after reset()) the first
 //      time anyone is left out.
 
-#include "aeroforge/perception.hpp"
-#include "aeroforge/sha256.hpp"
+#include "tiercel/perception.hpp"
+#include "tiercel/sha256.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -62,7 +62,7 @@
 #include <utility>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 using PosePoints = std::array<cv::Point3f, kBodyKeypoints>;
@@ -654,4 +654,4 @@ std::unique_ptr<IPerceptionModule> make_pose_module(const ModuleConfig& config)
   }
 }
 
-} // namespace af
+} // namespace tc

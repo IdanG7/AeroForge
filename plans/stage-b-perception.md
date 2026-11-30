@@ -93,10 +93,10 @@ Does not fit:
 - `--eval` scores one target.
 
 Smallest additions:
-- New header `include/aeroforge/perception.hpp`: `Keypoints` (17 COCO points with
+- New header `include/tiercel/perception.hpp`: `Keypoints` (17 COCO points with
   confidence and a `Validity`), `Intent`, `PerceptionOutput`, `IPerceptionModule`, and a
   `Perception` runner built from a new config list `pipeline.perception:`.
-- New library `af_perception`, depending on `af_core` and `af_vision` only.
+- New library `tc_perception`, depending on `tc_core` and `tc_vision` only.
 - The app's `Engine` runs `Perception` after `pipeline_.step()`. Intents never enter
   `Pipeline`.
 
@@ -165,7 +165,7 @@ Each is one pull request and ends in a headless test that runs in CI.
 | # | Content | Acceptance measurement |
 |---|---|---|
 | B0 | Scaffolding: `perception.hpp`, the runner, config `perception:` list, SHA-256, model fetch script, Hungarian assignment, stub factories for every module, app runs perception and reports it, the intents guard | SHA-256 against the standard test vectors; Hungarian against brute force; a config with a gesture module and a controller is refused; smoke run with an empty perception list |
-| B1 | Multi-person and gesture scoring; `aeroforge-annotate --people` and `--gestures` | hand-computed cases: exact ID-switch count, count in range, false triggers per minute; a gate that must fail |
+| B1 | Multi-person and gesture scoring; `tiercel-annotate --people` and `--gestures` | hand-computed cases: exact ID-switch count, count in range, false triggers per minute; a gate that must fail |
 | B2 | Person detector | load-and-run check first. Then stills with annotated people: recall at IoU 0.5; a blank frame gives 0 detections; time per frame reported |
 | B3 | Native ByteTrack | seeded synthetic boxes (crossings, 1 s occlusions, 10% misses, false positives, jitter): ID switches and recall |
 | B4 | People counter | 200 seeded scenarios with deliberately broken tracks: the true count is inside the range in at least 95%; mean range width reported |
@@ -190,7 +190,7 @@ measurement, with a margin, as in stage A.
 - The perception log holds boxes and keypoints, never imagery.
 - Recording video with people modules configured needs an explicit `--record-consent` flag,
   noted in `meta.json`.
-- Intents cannot reach control: `af_perception` may not link `af_control` (configure-time
+- Intents cannot reach control: `tc_perception` may not link `tc_control` (configure-time
   check); the loader refuses a gesture or voice module together with a controller; a test
   checks that simulator commands are identical with and without gesture input.
 - Stop / recall is accepted from anyone tracked. Every other gesture only from the owner and

@@ -7,10 +7,10 @@
 // previous frame's releases the lock (it is taken again on a later frame that shows the tag).
 //
 // Uses cv::aruco from the main OpenCV objdetect module directly rather than the
-// ArUcoDetector from af_vision: that one does not expose the marker corners, and the
+// ArUcoDetector from tc_vision: that one does not expose the marker corners, and the
 // marker size in pixels is needed here.
 
-#include "aeroforge/perception.hpp"
+#include "tiercel/perception.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -250,4 +250,4 @@ std::unique_ptr<IPerceptionModule> make_owner_aruco_module(const ModuleConfig& c
   return std::make_unique<OwnerAruco>(dict_id, marker_id, hold_s, min_marker_px);
 }
 
-} // namespace af
+} // namespace tc

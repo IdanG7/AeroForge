@@ -1,8 +1,8 @@
-#include "aeroforge/perception.hpp"
+#include "tiercel/perception.hpp"
 
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -203,4 +203,4 @@ std::vector<std::string> Perception::module_names() const
   return names;
 }
 
-} // namespace af
+} // namespace tc

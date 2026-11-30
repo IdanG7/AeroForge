@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string>
 
-namespace af
+namespace tc
 {
 
 struct Telemetry
@@ -14,7 +14,7 @@ struct Telemetry
   // Defaults describe "no telemetry": consumers must check `validity` first.
   Validity validity{Validity::Unavailable};
   bool simulated{false};               // true when produced by a simulator, never an aircraft
-  double timestamp_s{0.0};             // monotonic seconds (af::now_seconds or simulation time)
+  double timestamp_s{0.0};             // monotonic seconds (tc::now_seconds or simulation time)
   Eigen::Vector3d position_m{0, 0, 0}; // local NED relative to the home point
   Eigen::Vector3d velocity_mps{0, 0, 0};
   Eigen::Vector3d euler_deg{0, 0, 0}; // roll, pitch, yaw
@@ -26,4 +26,4 @@ struct Telemetry
   uint8_t flight_mode{0}; // platform-specific
 };
 
-} // namespace af
+} // namespace tc

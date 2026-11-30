@@ -10,7 +10,7 @@
 #include <optional>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -133,4 +133,4 @@ private:
   double start_;
 };
 
-} // namespace af
+} // namespace tc

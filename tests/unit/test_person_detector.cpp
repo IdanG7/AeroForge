@@ -1,12 +1,12 @@
 // Person detector (config type `person_yolox`, milestone B2 of plans/stage-b-perception.md).
 //
 // Tests tagged [model] need models/object_detection_yolox_2022nov.onnx. Without it they
-// skip, unless AEROFORGE_REQUIRE_MODELS=1 (set by CTest, because CI fetches every model
+// skip, unless TIERCEL_REQUIRE_MODELS=1 (set by CTest, because CI fetches every model
 // before building), in which case they fail.
 
-#include "aeroforge/modules.hpp"
-#include "aeroforge/pipeline.hpp"
 #include "person_yolox_internal.hpp"
+#include "tiercel/modules.hpp"
+#include "tiercel/pipeline.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -27,7 +27,7 @@ using Catch::Matchers::ContainsSubstring;
 namespace
 {
 
-const std::string kSourceDir = AF_SOURCE_DIR;
+const std::string kSourceDir = TC_SOURCE_DIR;
 const std::string kModelPath = kSourceDir + "/models/object_detection_yolox_2022nov.onnx";
 const std::string kPeopleDir = kSourceDir + "/tests/data/people";
 
@@ -40,7 +40,7 @@ std::string manifest_sha256()
 
 bool models_required()
 {
-  const char* name = "AEROFORGE_REQUIRE_MODELS";
+  const char* name = "TIERCEL_REQUIRE_MODELS";
 #ifdef _WIN32
   char value[8] = {};
   size_t len = 0;
@@ -64,23 +64,23 @@ void require_model()
   SKIP("model missing: " << kModelPath << " (run cmake -P tools/fetch_models.cmake)");
 }
 
-af::ModuleConfig config_with(const af::ConfigMap& params)
+tc::ModuleConfig config_with(const tc::ConfigMap& params)
 {
-  af::ModuleConfig config;
+  tc::ModuleConfig config;
   config.name = "detector";
   config.type = "person_yolox";
   config.params = params;
   return config;
 }
 
-af::ModuleConfig model_config()
+tc::ModuleConfig model_config()
 {
   return config_with({{"model_path", kModelPath}, {"sha256", manifest_sha256()}});
 }
 
-af::Frame frame_of(const cv::Mat& img)
+tc::Frame frame_of(const cv::Mat& img)
 {
-  af::Frame frame;
+  tc::Frame frame;
   frame.img = img;
   return frame;
 }
@@ -98,7 +98,7 @@ TEST_CASE("Unusable person detector parameters are refused with the reason", "[p
 {
   struct Case
   {
-    af::ConfigMap params;
+    tc::ConfigMap params;
     const char* message;
   };
   const std::vector<Case> cases{
@@ -121,45 +121,45 @@ TEST_CASE("Unusable person detector parameters are refused with the reason", "[p
   for (const auto& c : cases)
   {
     INFO(c.message);
-    REQUIRE_THROWS_AS(af::make_person_yolox_detector(config_with(c.params)), std::invalid_argument);
-    REQUIRE_THROWS_WITH(af::make_person_yolox_detector(config_with(c.params)),
+    REQUIRE_THROWS_AS(tc::make_person_yolox_detector(config_with(c.params)), std::invalid_argument);
+    REQUIRE_THROWS_WITH(tc::make_person_yolox_detector(config_with(c.params)),
                         ContainsSubstring("person_yolox") && ContainsSubstring(c.message));
   }
 }
 
 TEST_CASE("A missing model file is named together with the way to fetch it", "[person_yolox][failure]")
 {
-  const af::ModuleConfig config = config_with({{"model_path", std::string("no/such/model.onnx")}});
-  REQUIRE_THROWS_AS(af::make_person_yolox_detector(config), std::invalid_argument);
-  REQUIRE_THROWS_WITH(af::make_person_yolox_detector(config),
+  const tc::ModuleConfig config = config_with({{"model_path", std::string("no/such/model.onnx")}});
+  REQUIRE_THROWS_AS(tc::make_person_yolox_detector(config), std::invalid_argument);
+  REQUIRE_THROWS_WITH(tc::make_person_yolox_detector(config),
                       ContainsSubstring("no/such/model.onnx") && ContainsSubstring("fetch_models.cmake"));
 }
 
 TEST_CASE("A model file whose SHA-256 differs from the configured one is refused", "[person_yolox][failure]")
 {
   // Checked before the file is loaded, so any file shows it
-  const auto path = std::filesystem::temp_directory_path() / "aeroforge_test_not_a_model.onnx";
+  const auto path = std::filesystem::temp_directory_path() / "tiercel_test_not_a_model.onnx";
   {
     std::ofstream out(path, std::ios::binary);
     out << "not a model";
   }
   const std::string wrong(64, '0');
-  const af::ModuleConfig config = config_with({{"model_path", path.string()}, {"sha256", wrong}});
-  REQUIRE_THROWS_AS(af::make_person_yolox_detector(config), std::invalid_argument);
-  REQUIRE_THROWS_WITH(af::make_person_yolox_detector(config), ContainsSubstring("SHA-256") &&
+  const tc::ModuleConfig config = config_with({{"model_path", path.string()}, {"sha256", wrong}});
+  REQUIRE_THROWS_AS(tc::make_person_yolox_detector(config), std::invalid_argument);
+  REQUIRE_THROWS_WITH(tc::make_person_yolox_detector(config), ContainsSubstring("SHA-256") &&
                                                                   ContainsSubstring(wrong) &&
                                                                   ContainsSubstring("fetch_models.cmake"));
 
   // Without a sha256 the same file gets as far as loading, and fails there with a message
-  REQUIRE_THROWS_WITH(af::make_person_yolox_detector(config_with({{"model_path", path.string()}})),
+  REQUIRE_THROWS_WITH(tc::make_person_yolox_detector(config_with({{"model_path", path.string()}})),
                       ContainsSubstring("cannot use model"));
   std::filesystem::remove(path);
 }
 
 TEST_CASE("Letterboxed boxes map back to frame pixels for a non-square frame", "[person_yolox]")
 {
-  using af::person_yolox::letterbox_geometry;
-  using af::person_yolox::to_frame;
+  using tc::person_yolox::letterbox_geometry;
+  using tc::person_yolox::to_frame;
 
   SECTION("landscape: the frame fills the input width, padding below")
   {
@@ -198,7 +198,7 @@ TEST_CASE("Letterboxed boxes map back to frame pixels for a non-square frame", "
 
 TEST_CASE("Decoding keeps finite person scores only", "[person_yolox]")
 {
-  using af::person_yolox::decode_person_rows;
+  using tc::person_yolox::decode_person_rows;
   // input 64: grids 8x8 (stride 8), 4x4 (stride 16), 2x2 (stride 32) = 84 rows
   const int input = 64;
   cv::Mat rows = cv::Mat::zeros(84, 85, CV_32F);
@@ -249,17 +249,17 @@ TEST_CASE("Decoding keeps finite person scores only", "[person_yolox]")
 TEST_CASE("The model loads with the manifest's SHA-256 and reports its name", "[person_yolox][model]")
 {
   require_model();
-  const auto detector = af::make_person_yolox_detector(model_config());
+  const auto detector = tc::make_person_yolox_detector(model_config());
   REQUIRE(std::string(detector->name()) == "person_yolox");
 }
 
 TEST_CASE("detect_every runs the detector on one frame in N and needs a tracker", "[person_yolox][model]")
 {
   require_model();
-  const auto pipeline_config = [](af::ConfigMap detector_params, bool with_tracker)
+  const auto pipeline_config = [](tc::ConfigMap detector_params, bool with_tracker)
   {
     detector_params["model_path"] = kModelPath;
-    af::PipelineConfig config;
+    tc::PipelineConfig config;
     config.modules.push_back(config_with(detector_params));
     if (with_tracker)
     {
@@ -270,37 +270,37 @@ TEST_CASE("detect_every runs the detector on one frame in N and needs a tracker"
 
   SECTION("every third frame, and again from the first frame after a reset")
   {
-    af::Pipeline pipeline(pipeline_config({{"detect_every", 3}}, true));
-    af::Frame frame = frame_of(cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(128)));
+    tc::Pipeline pipeline(pipeline_config({{"detect_every", 3}}, true));
+    tc::Frame frame = frame_of(cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(128)));
     std::string ran;
     for (int i = 0; i < 8; ++i)
     {
       frame.timestamp_s = i / 30.0;
-      ran += pipeline.step(frame, af::Telemetry{}, false).detector_ran ? 'D' : '-';
+      ran += pipeline.step(frame, tc::Telemetry{}, false).detector_ran ? 'D' : '-';
     }
     REQUIRE(ran == "D--D--D-");
     pipeline.reset();
-    REQUIRE(pipeline.step(frame, af::Telemetry{}, false).detector_ran);
+    REQUIRE(pipeline.step(frame, tc::Telemetry{}, false).detector_ran);
   }
 
   SECTION("the default is every frame")
   {
-    af::Pipeline pipeline(pipeline_config({}, false));
-    af::Frame frame = frame_of(cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(128)));
+    tc::Pipeline pipeline(pipeline_config({}, false));
+    tc::Frame frame = frame_of(cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(128)));
     for (int i = 0; i < 3; ++i)
     {
       frame.timestamp_s = i / 30.0;
-      REQUIRE(pipeline.step(frame, af::Telemetry{}, false).detector_ran);
+      REQUIRE(pipeline.step(frame, tc::Telemetry{}, false).detector_ran);
     }
   }
 
   SECTION("refused without a tracker, and for values that are not a whole number from 1 to 30")
   {
-    REQUIRE_THROWS_WITH(af::Pipeline(pipeline_config({{"detect_every", 3}}, false)),
+    REQUIRE_THROWS_WITH(tc::Pipeline(pipeline_config({{"detect_every", 3}}, false)),
                         ContainsSubstring("needs a tracker"));
     for (double bad : {0.0, -1.0, 2.5, 31.0})
     {
-      REQUIRE_THROWS_WITH(af::Pipeline(pipeline_config({{"detect_every", bad}}, true)),
+      REQUIRE_THROWS_WITH(tc::Pipeline(pipeline_config({{"detect_every", bad}}, true)),
                           ContainsSubstring("detect_every"));
     }
   }
@@ -309,7 +309,7 @@ TEST_CASE("detect_every runs the detector on one frame in N and needs a tracker"
 TEST_CASE("Blank, empty and non-colour frames give no detections", "[person_yolox][model]")
 {
   require_model();
-  const auto detector = af::make_person_yolox_detector(model_config());
+  const auto detector = tc::make_person_yolox_detector(model_config());
   REQUIRE(detector->detect(frame_of(cv::Mat(720, 1280, CV_8UC3, cv::Scalar::all(0)))).empty());
   REQUIRE(detector->detect(frame_of(cv::Mat(720, 1280, CV_8UC3, cv::Scalar::all(128)))).empty());
   REQUIRE(detector->detect(frame_of(cv::Mat(480, 640, CV_8UC3, cv::Scalar::all(255)))).empty());
@@ -348,7 +348,7 @@ TEST_CASE("People in the annotated stills are found at IoU 0.5", "[person_yolox]
     SKIP("fewer than 4 annotated stills in tests/data/people (see its README.md)");
   }
 
-  const auto detector = af::make_person_yolox_detector(model_config());
+  const auto detector = tc::make_person_yolox_detector(model_config());
   int n_truth = 0;
   int n_detected = 0;
   int n_matched = 0;
@@ -366,7 +366,7 @@ TEST_CASE("People in the annotated stills are found at IoU 0.5", "[person_yolox]
 
     for (const auto& d : dets)
     {
-      CHECK(d.validity == af::Validity::Fresh);
+      CHECK(d.validity == tc::Validity::Fresh);
       CHECK(d.id == -1);
       CHECK(d.score >= 0.4f);
       CHECK((d.bbox & cv::Rect(0, 0, img.cols, img.rows)) == d.bbox);

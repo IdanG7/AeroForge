@@ -1,10 +1,10 @@
-#include "aeroforge/config.hpp"
+#include "tiercel/config.hpp"
 
 #include <cmath>
 #include <stdexcept>
 #include <yaml-cpp/yaml.h>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -348,4 +348,4 @@ Eigen::Vector3d get_vec3(const ConfigMap& map, const std::string& key, const Eig
   return Eigen::Vector3d((*values)[0], (*values)[1], (*values)[2]);
 }
 
-} // namespace af
+} // namespace tc

@@ -21,9 +21,9 @@
 // confirmed or counted as missed, since nothing was looked for; only the time since the last
 // match grows.
 
-#include "aeroforge/assignment.hpp"
-#include "aeroforge/config.hpp"
-#include "aeroforge/modules.hpp"
+#include "tiercel/assignment.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/modules.hpp"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -35,7 +35,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -517,4 +517,4 @@ std::unique_ptr<ITracker> make_bytetrack_tracker(const ModuleConfig& config)
   return std::make_unique<ByteTracker>(p);
 }
 
-} // namespace af
+} // namespace tc

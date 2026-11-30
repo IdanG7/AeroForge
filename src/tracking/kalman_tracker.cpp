@@ -1,11 +1,11 @@
-#include "aeroforge/math.hpp"
-#include "aeroforge/modules.hpp"
+#include "tiercel/math.hpp"
+#include "tiercel/modules.hpp"
 
 #include <cmath>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -120,4 +120,4 @@ std::unique_ptr<ITracker> make_kalman_tracker(double q, double r)
   return std::make_unique<KalmanTracker>(q, r);
 }
 
-} // namespace af
+} // namespace tc

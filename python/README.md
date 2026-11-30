@@ -1,6 +1,6 @@
-# PyTracking Integration for AeroForge
+# PyTracking Integration for Tiercel
 
-This directory contains the Python integration for using [pytracking](https://github.com/visionml/pytracking) trackers in AeroForge.
+This directory contains the Python integration for using [pytracking](https://github.com/visionml/pytracking) trackers in Tiercel.
 
 ## Overview
 
@@ -213,15 +213,15 @@ If not found, reinstall following the setup instructions.
 
 ## Integration with C++
 
-The C++ code uses `PyTrackingInterface` class (see `include/aeroforge/pytracking_iface.hpp`) to communicate with this wrapper.
+The C++ code uses `PyTrackingInterface` class (see `include/tiercel/pytracking_iface.hpp`) to communicate with this wrapper.
 
 Example usage:
 
 ```cpp
-#include "aeroforge/pytracking_iface.hpp"
+#include "tiercel/pytracking_iface.hpp"
 
 // Create interface
-af::PyTrackingInterface tracker("python/pytracking_wrapper.py");
+tc::PyTrackingInterface tracker("python/pytracking_wrapper.py");
 
 // Initialize with first frame and bbox
 cv::Rect bbox(100, 100, 50, 50);
@@ -236,6 +236,6 @@ if (result.success) {
 
 ## License
 
-The Python wrapper script is part of AeroForge and follows the same license.
+The Python wrapper script is part of Tiercel and follows the same license.
 
 PyTracking itself is licensed under GPL-3.0. See the [pytracking repository](https://github.com/visionml/pytracking) for details.

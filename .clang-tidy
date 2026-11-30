@@ -9,7 +9,7 @@ Checks: >
   -cppcoreguidelines-avoid-magic-numbers,
   -readability-magic-numbers
 WarningsAsErrors: '*'
-HeaderFilterRegex: 'include/aeroforge/.*'
+HeaderFilterRegex: 'include/tiercel/.*'
 CheckOptions:
   - key: readability-identifier-naming.NamespaceCase
     value: lower_case

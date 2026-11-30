@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace af
+namespace tc
 {
 
 // Validity of an observation (detection, pose, telemetry sample).
@@ -36,4 +36,4 @@ constexpr const char* to_string(Validity v)
   return "unknown";
 }
 
-} // namespace af
+} // namespace tc

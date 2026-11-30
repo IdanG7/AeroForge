@@ -14,9 +14,9 @@
 // Limits: CPU only; one network pass per frame; people far smaller than the input grid
 // (a few pixels tall after scaling) are not found.
 
-#include "aeroforge/modules.hpp"
-#include "aeroforge/sha256.hpp"
 #include "person_yolox_internal.hpp"
+#include "tiercel/modules.hpp"
+#include "tiercel/sha256.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +31,7 @@
 #include <utility>
 #include <vector>
 
-namespace af
+namespace tc
 {
 namespace person_yolox
 {
@@ -376,4 +376,4 @@ std::unique_ptr<IDetector> make_person_yolox_detector(const ModuleConfig& config
   return std::make_unique<PersonYoloxDetector>(std::move(net), p);
 }
 
-} // namespace af
+} // namespace tc

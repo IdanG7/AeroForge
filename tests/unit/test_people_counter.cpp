@@ -1,6 +1,6 @@
-#include "aeroforge/config.hpp"
-#include "aeroforge/perception.hpp"
 #include "people_counter.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/perception.hpp"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -21,9 +21,9 @@ using Catch::Matchers::ContainsSubstring;
 namespace
 {
 
-af::Detection person(int id, float x, float y, af::Validity validity = af::Validity::Fresh)
+tc::Detection person(int id, float x, float y, tc::Validity validity = tc::Validity::Fresh)
 {
-  af::Detection d;
+  tc::Detection d;
   d.id = id;
   d.bbox = cv::Rect(static_cast<int>(x) - 20, static_cast<int>(y) - 50, 40, 100); // centre (x, y)
   d.centroid = cv::Point2f(x, y);
@@ -32,7 +32,7 @@ af::Detection person(int id, float x, float y, af::Validity validity = af::Valid
 }
 
 // Feeds one track id, steady at (x, y), at 4 frames per second from `from_s` to `to_s`
-void feed(af::PeopleCounter& counter, int id, float x, float y, double from_s, double to_s)
+void feed(tc::PeopleCounter& counter, int id, float x, float y, double from_s, double to_s)
 {
   for (double t = from_s; t <= to_s + 1e-9; t += 0.25)
   {
@@ -48,11 +48,11 @@ struct Spot
   float y;
 };
 
-void feed_together(af::PeopleCounter& counter, const std::vector<Spot>& spots, double from_s, double to_s)
+void feed_together(tc::PeopleCounter& counter, const std::vector<Spot>& spots, double from_s, double to_s)
 {
   for (double t = from_s; t <= to_s + 1e-9; t += 0.25)
   {
-    std::vector<af::Detection> dets;
+    std::vector<tc::Detection> dets;
     for (const auto& s : spots)
     {
       dets.push_back(person(s.id, s.x, s.y));
@@ -65,7 +65,7 @@ void feed_together(af::PeopleCounter& counter, const std::vector<Spot>& spots, d
 
 TEST_CASE("The people count is a range from track ids and boxes", "[perception][people]")
 {
-  af::PeopleCounter counter;
+  tc::PeopleCounter counter;
 
   SECTION("nobody gives zero and zero")
   {
@@ -101,7 +101,7 @@ TEST_CASE("The people count is a range from track ids and boxes", "[perception][
   {
     for (double t = 0.0; t <= 2.0; t += 0.25)
     {
-      counter.update(t, {person(1, 300, 200, af::Validity::Predicted)});
+      counter.update(t, {person(1, 300, 200, tc::Validity::Predicted)});
     }
     REQUIRE(counter.count().high == 0);
   }
@@ -109,8 +109,8 @@ TEST_CASE("The people count is a range from track ids and boxes", "[perception][
   SECTION("predicted frames count towards the time a track has been seen")
   {
     counter.update(0.0, {person(1, 300, 200)});
-    counter.update(0.25, {person(1, 300, 200, af::Validity::Predicted)});
-    counter.update(0.5, {person(1, 300, 200, af::Validity::Predicted)});
+    counter.update(0.25, {person(1, 300, 200, tc::Validity::Predicted)});
+    counter.update(0.5, {person(1, 300, 200, tc::Validity::Predicted)});
     REQUIRE(counter.count().high == 1);
   }
 
@@ -179,7 +179,7 @@ TEST_CASE("The people count is a range from track ids and boxes", "[perception][
 
   SECTION("one ended track cannot explain two newcomers")
   {
-    af::PeopleCounter wide(af::PeopleCounterParams{0.5, 5.0, 80.0});
+    tc::PeopleCounter wide(tc::PeopleCounterParams{0.5, 5.0, 80.0});
     feed(wide, 1, 300, 200, 0.0, 1.0);
     feed(wide, 2, 360, 200, 2.0, 3.0); // near where 1 ended
     feed(wide, 3, 240, 200, 3.5, 4.5); // also near where 1 ended, 120 px from 2
@@ -212,11 +212,11 @@ TEST_CASE("The people count is a range from track ids and boxes", "[perception][
 
   SECTION("the parameters change what counts")
   {
-    af::PeopleCounter strict(af::PeopleCounterParams{2.0, 2.0, 80.0});
+    tc::PeopleCounter strict(tc::PeopleCounterParams{2.0, 2.0, 80.0});
     feed(strict, 1, 300, 200, 0.0, 1.5);
     REQUIRE(strict.count().high == 0);
 
-    af::PeopleCounter tight(af::PeopleCounterParams{0.5, 2.0, 10.0});
+    tc::PeopleCounter tight(tc::PeopleCounterParams{0.5, 2.0, 10.0});
     feed(tight, 1, 300, 200, 0.0, 2.0);
     feed(tight, 2, 330, 200, 3.0, 5.0);
     REQUIRE(tight.count().low == 2);
@@ -226,9 +226,9 @@ TEST_CASE("The people count is a range from track ids and boxes", "[perception][
 namespace
 {
 
-af::ModuleConfig module_config(const std::string& key = "", double value = 0.0)
+tc::ModuleConfig module_config(const std::string& key = "", double value = 0.0)
 {
-  af::ModuleConfig config;
+  tc::ModuleConfig config;
   config.name = "people_count";
   config.type = "people_count";
   if (!key.empty())
@@ -238,9 +238,9 @@ af::ModuleConfig module_config(const std::string& key = "", double value = 0.0)
   return config;
 }
 
-af::Frame frame_at(double t)
+tc::Frame frame_at(double t)
 {
-  af::Frame frame;
+  tc::Frame frame;
   frame.timestamp_s = t;
   return frame;
 }
@@ -257,61 +257,61 @@ TEST_CASE("The people count module validates its parameters", "[perception][peop
     for (const double bad : {-1.0, nan, inf})
     {
       INFO(key << " = " << bad);
-      REQUIRE_THROWS_AS(af::make_people_count_module(module_config(key, bad)), std::invalid_argument);
-      REQUIRE_THROWS_WITH(af::make_people_count_module(module_config(key, bad)), ContainsSubstring(key));
+      REQUIRE_THROWS_AS(tc::make_people_count_module(module_config(key, bad)), std::invalid_argument);
+      REQUIRE_THROWS_WITH(tc::make_people_count_module(module_config(key, bad)), ContainsSubstring(key));
     }
-    REQUIRE_NOTHROW(af::make_people_count_module(module_config(key, 0.0)));
+    REQUIRE_NOTHROW(tc::make_people_count_module(module_config(key, 0.0)));
   }
 
-  REQUIRE_NOTHROW(af::make_people_count_module(module_config()));
+  REQUIRE_NOTHROW(tc::make_people_count_module(module_config()));
 }
 
 TEST_CASE("The people count module writes the count and its validity", "[perception][people]")
 {
-  auto module = af::make_people_count_module(module_config());
+  auto module = tc::make_people_count_module(module_config());
   REQUIRE(std::string(module->name()) == "people_count");
 
   SECTION("without any track the count is zero and stale")
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     module->update(frame_at(0.0), {person(-1, 300, 200)}, out);
     REQUIRE(out.count.has_value());
     REQUIRE(out.count->low == 0);
     REQUIRE(out.count->high == 0);
-    REQUIRE(out.count->validity == af::Validity::Stale);
+    REQUIRE(out.count->validity == tc::Validity::Stale);
   }
 
   SECTION("with tracks the count is fresh and uses the frame time")
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     for (int i = 0; i <= 8; ++i)
     {
-      out = af::PerceptionOutput{};
+      out = tc::PerceptionOutput{};
       module->update(frame_at(i * 0.25), {person(1, 100, 200), person(2, 600, 200), person(-1, 900, 200)},
                      out);
     }
     REQUIRE(out.count.has_value());
     REQUIRE(out.count->low == 2);
     REQUIRE(out.count->high == 2);
-    REQUIRE(out.count->validity == af::Validity::Fresh);
+    REQUIRE(out.count->validity == tc::Validity::Fresh);
   }
 
   SECTION("a track seen once makes the count fresh even before it is counted")
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     module->update(frame_at(0.0), {person(1, 100, 200)}, out);
     REQUIRE(out.count->high == 0);
-    REQUIRE(out.count->validity == af::Validity::Fresh);
+    REQUIRE(out.count->validity == tc::Validity::Fresh);
   }
 
   SECTION("reset returns to stale")
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     module->update(frame_at(0.0), {person(1, 100, 200)}, out);
     module->reset();
-    out = af::PerceptionOutput{};
+    out = tc::PerceptionOutput{};
     module->update(frame_at(1.0), {}, out);
-    REQUIRE(out.count->validity == af::Validity::Stale);
+    REQUIRE(out.count->validity == tc::Validity::Stale);
     REQUIRE(out.count->high == 0);
   }
 }
@@ -434,14 +434,14 @@ Scenario make_scenario(Random& rng)
   return s;
 }
 
-af::PeopleCountRange run(const Scenario& s, Random& rng)
+tc::PeopleCountRange run(const Scenario& s, Random& rng)
 {
-  af::PeopleCounter counter;
+  tc::PeopleCounter counter;
   const int frames = static_cast<int>(std::ceil((s.end_s + 1.0) / kFrameS));
   for (int f = 0; f <= frames; ++f)
   {
     const double t = f * kFrameS;
-    std::vector<af::Detection> dets;
+    std::vector<tc::Detection> dets;
     for (const auto& seg : s.segments)
     {
       if (t >= seg.from_s - 1e-9 && t <= seg.to_s + 1e-9)
@@ -471,7 +471,7 @@ TEST_CASE("The true number of people lies inside the counted range in 95% of bro
   for (int i = 0; i < scenarios; ++i)
   {
     const Scenario s = make_scenario(rng);
-    const af::PeopleCountRange range = run(s, rng);
+    const tc::PeopleCountRange range = run(s, rng);
     if (range.low > range.high || range.low < 0)
     {
       ++inverted;
@@ -512,15 +512,15 @@ namespace
 class ReferenceCounter
 {
 public:
-  explicit ReferenceCounter(const af::PeopleCounterParams& params) : params_(params) {}
+  explicit ReferenceCounter(const tc::PeopleCounterParams& params) : params_(params) {}
 
-  void update(double timestamp_s, const std::vector<af::Detection>& tracked)
+  void update(double timestamp_s, const std::vector<tc::Detection>& tracked)
   {
     if (!std::isfinite(timestamp_s))
     {
       return;
     }
-    for (const af::Detection& det : tracked)
+    for (const tc::Detection& det : tracked)
     {
       if (det.id < 0)
       {
@@ -543,16 +543,16 @@ public:
       Track& track = tracks_[det.id];
       track.last_s = timestamp_s;
       track.last_centre = centre;
-      track.seen_fresh = track.seen_fresh || det.validity == af::Validity::Fresh;
+      track.seen_fresh = track.seen_fresh || det.validity == tc::Validity::Fresh;
     }
     int together = 0;
     for (const auto& entry : tracks_)
     {
       if (entry.second.last_s == timestamp_s && is_counted(entry.second))
       {
-        for (const af::Detection& det : tracked)
+        for (const tc::Detection& det : tracked)
         {
-          if (det.id == entry.first && det.validity == af::Validity::Fresh)
+          if (det.id == entry.first && det.validity == tc::Validity::Fresh)
           {
             ++together;
             break;
@@ -565,7 +565,7 @@ public:
 
   bool has_seen_track() const { return !tracks_.empty(); }
 
-  af::PeopleCountRange count() const
+  tc::PeopleCountRange count() const
   {
     std::vector<const Track*> counted;
     for (const auto& entry : tracks_)
@@ -640,7 +640,7 @@ private:
     return false;
   }
 
-  af::PeopleCounterParams params_;
+  tc::PeopleCounterParams params_;
   std::map<int, Track> tracks_;
   int most_at_once_{0};
 };
@@ -648,15 +648,15 @@ private:
 // Feeds both counters the same frame and says whether they gave the same answer
 struct Pair
 {
-  explicit Pair(const af::PeopleCounterParams& params) : real(params), reference(params) {}
+  explicit Pair(const tc::PeopleCounterParams& params) : real(params), reference(params) {}
 
   // Returns false at the first frame on which they differ
-  bool feed(double t, const std::vector<af::Detection>& dets)
+  bool feed(double t, const std::vector<tc::Detection>& dets)
   {
     real.update(t, dets);
     reference.update(t, dets);
-    const af::PeopleCountRange a = real.count();
-    const af::PeopleCountRange b = reference.count();
+    const tc::PeopleCountRange a = real.count();
+    const tc::PeopleCountRange b = reference.count();
     if (a.low != b.low || a.high != b.high || real.has_seen_track() != reference.has_seen_track())
     {
       UNSCOPED_INFO("at t = " << t << ": counter " << a.low << " to " << a.high << ", reference " << b.low
@@ -668,7 +668,7 @@ struct Pair
     return true;
   }
 
-  af::PeopleCounter real;
+  tc::PeopleCounter real;
   ReferenceCounter reference;
   int frames{0};
   size_t most_working{0};
@@ -682,7 +682,7 @@ bool run_pair(const Scenario& s, Random& rng, Pair& pair)
   for (int f = 0; f <= frames; ++f)
   {
     const double t = f * kFrameS;
-    std::vector<af::Detection> dets;
+    std::vector<tc::Detection> dets;
     for (const auto& seg : s.segments)
     {
       if (t >= seg.from_s - 1e-9 && t <= seg.to_s + 1e-9)
@@ -711,12 +711,12 @@ TEST_CASE("The counter gives the same low and high as the plain version on every
   for (int i = 0; i < 200; ++i)
   {
     const Scenario s = make_scenario(rng);
-    Pair pair{af::PeopleCounterParams{}};
+    Pair pair{tc::PeopleCounterParams{}};
     INFO("scenario " << i);
     REQUIRE(run_pair(s, rng, pair));
     frames += pair.frames;
     most_working = std::max(most_working, pair.most_working);
-    const af::PeopleCountRange range = pair.real.count();
+    const tc::PeopleCountRange range = pair.real.count();
     inside += s.people >= range.low && s.people <= range.high ? 1 : 0;
   }
   WARN("frames compared: " << frames << ", truth inside the range in " << inside << " of 200 scenarios ("
@@ -776,7 +776,7 @@ bool run_busy(const std::vector<BusyTrack>& tracks, Random& rng, Pair& pair)
   for (int f = 0; f <= 750; ++f)
   {
     const double t = f * kFrameS;
-    std::vector<af::Detection> dets;
+    std::vector<tc::Detection> dets;
     for (const BusyTrack& track : tracks)
     {
       const bool absent = std::any_of(track.absent.begin(), track.absent.end(),
@@ -785,7 +785,7 @@ bool run_busy(const std::vector<BusyTrack>& tracks, Random& rng, Pair& pair)
       {
         continue;
       }
-      const af::Validity validity = rng.integer(0, 3) == 0 ? af::Validity::Predicted : af::Validity::Fresh;
+      const tc::Validity validity = rng.integer(0, 3) == 0 ? tc::Validity::Predicted : tc::Validity::Fresh;
       const float x = static_cast<float>(track.x0 + track.vx * (t - track.from_s) + rng.gaussian(2.0));
       const float y = static_cast<float>(track.y0 + track.vy * (t - track.from_s) + rng.gaussian(2.0));
       dets.push_back(person(track.id, x, y, validity));
@@ -813,13 +813,13 @@ TEST_CASE("The counter gives the same low and high as the plain version in crowd
 {
   struct Settings
   {
-    af::PeopleCounterParams params;
+    tc::PeopleCounterParams params;
     const char* what;
   };
-  const Settings settings[] = {{af::PeopleCounterParams{}, "defaults"},
-                               {af::PeopleCounterParams{0.5, 1.0, 40.0}, "1 s gap, 40 px"},
-                               {af::PeopleCounterParams{1.5, 3.0, 120.0}, "3 s gap, 120 px, 1.5 s to count"},
-                               {af::PeopleCounterParams{0.0, 2.0, 80.0}, "everything that was seen counts"}};
+  const Settings settings[] = {{tc::PeopleCounterParams{}, "defaults"},
+                               {tc::PeopleCounterParams{0.5, 1.0, 40.0}, "1 s gap, 40 px"},
+                               {tc::PeopleCounterParams{1.5, 3.0, 120.0}, "3 s gap, 120 px, 1.5 s to count"},
+                               {tc::PeopleCounterParams{0.0, 2.0, 80.0}, "everything that was seen counts"}};
   Random rng(987654);
   int frames = 0;
   size_t most_working = 0;
@@ -846,7 +846,7 @@ TEST_CASE("An id that comes back after its whole group was settled is a new trac
 {
   // Documented limit: once a finished group is settled its tracks are gone. Trackers do not
   // reuse ids, so this does not happen with real tracker output.
-  af::PeopleCounter counter;
+  tc::PeopleCounter counter;
   feed(counter, 1, 300, 200, 0.0, 2.0);
   REQUIRE(counter.count().high == 1);
   counter.update(10.0, {}); // 8 s later, far past merge_gap_s: the group is settled
@@ -863,7 +863,7 @@ TEST_CASE("The working table stays small over a 100000 frame run with a steady f
   constexpr int kFrames = 100000;
   constexpr size_t kBound = 60;
   Random rng(31337);
-  af::PeopleCounter counter;
+  tc::PeopleCounter counter;
 
   struct Visitor
   {
@@ -891,7 +891,7 @@ TEST_CASE("The working table stays small over a 100000 frame run with a steady f
                       rng.uniform(150.0, 550.0), rng.uniform(-20.0, 20.0), rng.uniform(-20.0, 20.0)});
       next_arrival_s += rng.uniform(0.3, 0.7);
     }
-    std::vector<af::Detection> dets;
+    std::vector<tc::Detection> dets;
     for (size_t i = 0; i < here.size();)
     {
       Visitor& v = here[i];
@@ -912,7 +912,7 @@ TEST_CASE("The working table stays small over a 100000 frame run with a steady f
     {
       break; // already failed; do not spend the rest of the run finding out how bad
     }
-    const af::PeopleCountRange range = counter.count();
+    const tc::PeopleCountRange range = counter.count();
     inverted += range.low > range.high || range.low < 0 ? 1 : 0;
     ++frames_run;
   }

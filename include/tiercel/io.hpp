@@ -6,13 +6,13 @@
 #include <memory>
 #include <string>
 
-namespace af
+namespace tc
 {
 
 // A source of frames: webcam, recorded video file, or network stream.
 //
 // Timestamps:
-//   live sources     - Frame::timestamp_s is af::now_seconds() when the frame was read
+//   live sources     - Frame::timestamp_s is tc::now_seconds() when the frame was read
 //   recorded sources - Frame::timestamp_s is media time (frame index / fps), so a replay
 //                      produces identical timestamps on every run
 // now_s() returns the current time on the same clock as the frames, so "age of the last
@@ -42,4 +42,4 @@ struct IFrameSource
 // input.type: webcam | file | stream. Throws std::invalid_argument for anything else.
 std::unique_ptr<IFrameSource> make_frame_source(const InputConfig& input);
 
-} // namespace af
+} // namespace tc

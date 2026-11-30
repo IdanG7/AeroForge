@@ -1,4 +1,4 @@
-#include "aeroforge/math.hpp"
+#include "tiercel/math.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -13,7 +13,7 @@ TEST_CASE("PIDController basic behavior", "[math]")
   Eigen::Vector3d kd(0.0, 0.0, 0.0);
   double max_output = 10.0;
 
-  af::PIDController pid(kp, ki, kd, max_output);
+  tc::PIDController pid(kp, ki, kd, max_output);
 
   SECTION("Proportional only")
   {
@@ -53,7 +53,7 @@ TEST_CASE("PIDController basic behavior", "[math]")
 
 TEST_CASE("PIDController rejects invalid inputs", "[math][safety]")
 {
-  af::PIDController pid(Eigen::Vector3d(1, 1, 1), Eigen::Vector3d(0.5, 0.5, 0.5),
+  tc::PIDController pid(Eigen::Vector3d(1, 1, 1), Eigen::Vector3d(0.5, 0.5, 0.5),
                         Eigen::Vector3d(0.1, 0.1, 0.1), 10.0);
 
   SECTION("Zero dt yields a finite output")

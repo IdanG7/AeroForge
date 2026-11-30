@@ -130,7 +130,7 @@ B") and `plans/stage-b-perception.md`. The table below is the original design.
 
 ### Stage D: the real aircraft, read-only
 
-Already on the roadmap as v0.4.0. A person flies; AeroForge only watches. This is where the
+Already on the roadmap as v0.4.0. A person flies; Tiercel only watches. This is where the
 stage B models are tested on real aerial footage, where people are small and seen from
 above. Expect to fine-tune the detector on aerial data (VisDrone is the usual set; its
 licence is non-commercial **[unverified]**).

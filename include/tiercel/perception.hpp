@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 // Body keypoints of one person, COCO order: nose, eyes, ears, shoulders, elbows, wrists,
@@ -180,4 +180,4 @@ std::unique_ptr<IPerceptionModule> make_gesture_arm_module(const ModuleConfig& c
 // Keypoints replayed from a perception log instead of a model (`keypoint_replay`).
 std::unique_ptr<IPerceptionModule> make_keypoint_replay_module(const ModuleConfig& config);
 
-} // namespace af
+} // namespace tc

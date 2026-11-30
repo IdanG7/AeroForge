@@ -1,11 +1,11 @@
-#include "aeroforge/sha256.hpp"
+#include "tiercel/sha256.hpp"
 
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 namespace
@@ -211,4 +211,4 @@ std::string sha256_file(const std::string& path)
   return hasher.hex();
 }
 
-} // namespace af
+} // namespace tc

@@ -1,7 +1,7 @@
-#include "aeroforge/core.hpp"
+#include "tiercel/core.hpp"
 
-#ifdef AEROFORGE_WITH_IMGUI
-#include "aeroforge/ui.hpp"
+#ifdef TIERCEL_WITH_IMGUI
+#include "tiercel/ui.hpp"
 #endif
 
 #include <chrono>
@@ -12,7 +12,7 @@
 int main(int argc, char** argv)
 {
   spdlog::set_level(spdlog::level::info);
-  spdlog::info("AeroForge Demo Viewer");
+  spdlog::info("Tiercel Demo Viewer");
 
   int device_id = 0;
   if (argc > 1)
@@ -35,16 +35,16 @@ int main(int argc, char** argv)
   spdlog::info("Webcam opened: {}x{} @ {} FPS", static_cast<int>(cap.get(cv::CAP_PROP_FRAME_WIDTH)),
                static_cast<int>(cap.get(cv::CAP_PROP_FRAME_HEIGHT)), cap.get(cv::CAP_PROP_FPS));
 
-#ifdef AEROFORGE_WITH_IMGUI
+#ifdef TIERCEL_WITH_IMGUI
   // Initialize HUD
-  af::HUDConfig hud_config;
+  tc::HUDConfig hud_config;
   hud_config.show_fps = true;
   hud_config.show_telemetry = false;
   hud_config.show_timings = false;
   hud_config.draw_bbox = false;
 
-  af::HUD hud(hud_config);
-  if (!hud.init(1280, 720, "AeroForge - Demo Viewer"))
+  tc::HUD hud(hud_config);
+  if (!hud.init(1280, 720, "Tiercel - Demo Viewer"))
   {
     spdlog::error("Failed to initialize HUD");
     return 1;
@@ -61,7 +61,7 @@ int main(int argc, char** argv)
     hud.begin_frame();
 
     // Capture frame
-    af::Frame frame;
+    tc::Frame frame;
     bool success = cap.read(frame.img);
     if (!success)
     {
@@ -71,7 +71,7 @@ int main(int argc, char** argv)
     }
 
     frame.seq = frame_count++;
-    frame.timestamp_s = af::now_seconds();
+    frame.timestamp_s = tc::now_seconds();
 
     // Update FPS
     auto now = std::chrono::high_resolution_clock::now();
@@ -92,7 +92,7 @@ int main(int argc, char** argv)
 
   hud.shutdown();
 #else
-  spdlog::error("ImGui HUD not enabled. Rebuild with AEROFORGE_WITH_IMGUI=ON");
+  spdlog::error("ImGui HUD not enabled. Rebuild with TIERCEL_WITH_IMGUI=ON");
   return 1;
 #endif
 

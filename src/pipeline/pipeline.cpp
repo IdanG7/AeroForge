@@ -1,13 +1,13 @@
-#include "aeroforge/pipeline.hpp"
+#include "tiercel/pipeline.hpp"
 
-#include "aeroforge/modules.hpp"
-#include "aeroforge/pytracking_iface.hpp"
+#include "tiercel/modules.hpp"
+#include "tiercel/pytracking_iface.hpp"
 
 #include <cmath>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -158,11 +158,11 @@ struct Pipeline::Impl
     }
     else if (type == "norfair")
     {
-      tracker = make_norfair_tracker(
-          get_param<std::string>(mod.params, "socket_path", "/tmp/aeroforge_norfair.sock"),
-          static_cast<int>(number_or(mod, "timeout_ms", 500.0)),
-          get_param<bool>(mod.params, "auto_reconnect", true),
-          number_or(mod, "reconnect_max_interval_s", 10.0));
+      tracker =
+          make_norfair_tracker(get_param<std::string>(mod.params, "socket_path", "/tmp/tiercel_norfair.sock"),
+                               static_cast<int>(number_or(mod, "timeout_ms", 500.0)),
+                               get_param<bool>(mod.params, "auto_reconnect", true),
+                               number_or(mod, "reconnect_max_interval_s", 10.0));
     }
     else if (type == "size_based")
     {
@@ -348,4 +348,4 @@ bool Pipeline::has_controller() const
   return impl_->controller != nullptr;
 }
 
-} // namespace af
+} // namespace tc

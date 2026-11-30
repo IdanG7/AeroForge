@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 
-namespace af
+namespace tc
 {
 
 // Pinhole camera intrinsics in pixels. No lens distortion model: detections are assumed to
@@ -84,4 +84,4 @@ std::unique_ptr<IController> make_pid_velocity_controller(const Eigen::Vector3d&
                                                           const Eigen::Vector3d& ki,
                                                           const Eigen::Vector3d& kd, double max_speed_mps);
 
-} // namespace af
+} // namespace tc

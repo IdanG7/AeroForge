@@ -8,14 +8,14 @@
 // Limits: one target; it searches near the last known position only, so a target that
 // leaves the frame or is hidden for long is lost and must be selected again.
 
-#include "aeroforge/modules.hpp"
+#include "tiercel/modules.hpp"
 
 #include <filesystem>
 #include <opencv2/video/tracking.hpp>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -197,4 +197,4 @@ std::unique_ptr<ITargetTracker> make_vit_tracker(const std::string& model_path, 
   return std::make_unique<VitTracker>(model_path, static_cast<float>(score_threshold));
 }
 
-} // namespace af
+} // namespace tc

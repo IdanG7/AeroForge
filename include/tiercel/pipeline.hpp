@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 struct StageTimings
@@ -75,4 +75,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace af
+} // namespace tc

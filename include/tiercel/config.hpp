@@ -7,7 +7,7 @@
 #include <variant>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -123,4 +123,4 @@ std::optional<std::vector<double>> get_numbers(const ConfigMap& map, const std::
 
 Eigen::Vector3d get_vec3(const ConfigMap& map, const std::string& key, const Eigen::Vector3d& default_val);
 
-} // namespace af
+} // namespace tc

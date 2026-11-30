@@ -1,10 +1,10 @@
-#include "aeroforge/modules.hpp"
+#include "tiercel/modules.hpp"
 
 #include <cmath>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -94,4 +94,4 @@ std::unique_ptr<IEstimator> make_size_based_estimator(double object_diameter_m,
   return std::make_unique<SizeBasedEstimator>(object_diameter_m, intrinsics);
 }
 
-} // namespace af
+} // namespace tc

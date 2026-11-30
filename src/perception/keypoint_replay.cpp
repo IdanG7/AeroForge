@@ -8,7 +8,7 @@
 // The n-th call of update() gets the log's frame with index n. reset() does not change that
 // (see reset() below). Every keypoint value in the log must be finite and at most 1e6 in size.
 
-#include "aeroforge/perception.hpp"
+#include "tiercel/perception.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -315,4 +315,4 @@ std::unique_ptr<IPerceptionModule> make_keypoint_replay_module(const ModuleConfi
   return std::make_unique<KeypointReplayModule>(*path);
 }
 
-} // namespace af
+} // namespace tc

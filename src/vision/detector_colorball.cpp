@@ -1,4 +1,4 @@
-#include "aeroforge/modules.hpp"
+#include "tiercel/modules.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +6,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -104,4 +104,4 @@ std::unique_ptr<IDetector> make_colorball_detector(const cv::Scalar& hsv_lo, con
   return std::make_unique<ColorBallDetector>(hsv_lo, hsv_hi, min_area_px);
 }
 
-} // namespace af
+} // namespace tc

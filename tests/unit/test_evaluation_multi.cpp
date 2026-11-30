@@ -1,4 +1,4 @@
-#include "aeroforge/evaluation.hpp"
+#include "tiercel/evaluation.hpp"
 
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
@@ -20,25 +20,25 @@ using Catch::Matchers::ContainsSubstring;
 namespace
 {
 
-af::PersonTruth person(int id, float x, float y, float w = 100.0f, float h = 100.0f)
+tc::PersonTruth person(int id, float x, float y, float w = 100.0f, float h = 100.0f)
 {
-  af::PersonTruth p;
+  tc::PersonTruth p;
   p.id = id;
   p.box = cv::Rect2f(x, y, w, h);
   return p;
 }
 
-af::PeopleTruth frame_of(std::vector<af::PersonTruth> people, std::optional<int> owner = std::nullopt)
+tc::PeopleTruth frame_of(std::vector<tc::PersonTruth> people, std::optional<int> owner = std::nullopt)
 {
-  af::PeopleTruth t;
+  tc::PeopleTruth t;
   t.people = std::move(people);
   t.owner = owner;
   return t;
 }
 
-af::Detection track(int id, int x, int y, int w = 100, int h = 100, af::Validity v = af::Validity::Fresh)
+tc::Detection track(int id, int x, int y, int w = 100, int h = 100, tc::Validity v = tc::Validity::Fresh)
 {
-  af::Detection d;
+  tc::Detection d;
   d.id = id;
   d.bbox = cv::Rect(x, y, w, h);
   d.centroid = cv::Point2f(static_cast<float>(x) + static_cast<float>(w) / 2.0f,
@@ -47,18 +47,18 @@ af::Detection track(int id, int x, int y, int w = 100, int h = 100, af::Validity
   return d;
 }
 
-af::Intent intent(af::IntentKind kind, int track_id = -1)
+tc::Intent intent(tc::IntentKind kind, int track_id = -1)
 {
-  af::Intent i;
+  tc::Intent i;
   i.kind = kind;
   i.track_id = track_id;
-  i.validity = af::Validity::Fresh;
+  i.validity = tc::Validity::Fresh;
   return i;
 }
 
 std::string write_temp(const char* name, const std::string& text)
 {
-  const auto dir = std::filesystem::temp_directory_path() / "aeroforge_tests";
+  const auto dir = std::filesystem::temp_directory_path() / "tiercel_tests";
   std::filesystem::create_directories(dir);
   const auto path = dir / name;
   std::ofstream out(path, std::ios::trunc);
@@ -78,7 +78,7 @@ std::string read_all(const std::string& path)
 
 TEST_CASE("Precision and recall count matched, spurious and missed people", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   const auto a = person(1, 0, 0);
   const auto b = person(2, 200, 0);
 
@@ -89,7 +89,7 @@ TEST_CASE("Precision and recall count matched, spurious and missed people", "[ev
   // B has left; a track stays on the spot where B was
   eval.add(frame_of({a}), {track(10, 0, 0), track(11, 200, 0)});
 
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.frames == 3);
   REQUIRE(s.true_positives == 4);
   REQUIRE(s.false_positives == 2);
@@ -104,10 +104,10 @@ TEST_CASE("Precision and recall count matched, spurious and missed people", "[ev
 
 TEST_CASE("Only fresh tracks with an id are scored", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
-  eval.add(frame_of({person(1, 0, 0)}), {track(-1, 0, 0), track(3, 0, 0, 100, 100, af::Validity::Predicted),
-                                         track(4, 0, 0, 100, 100, af::Validity::Stale)});
-  const af::MultiTrackScore s = eval.score();
+  tc::MultiTrackEvaluator eval;
+  eval.add(frame_of({person(1, 0, 0)}), {track(-1, 0, 0), track(3, 0, 0, 100, 100, tc::Validity::Predicted),
+                                         track(4, 0, 0, 100, 100, tc::Validity::Stale)});
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.true_positives == 0);
   REQUIRE(s.false_positives == 0);
   REQUIRE(s.false_negatives == 1);
@@ -115,13 +115,13 @@ TEST_CASE("Only fresh tracks with an id are scored", "[evaluation_multi]")
 
 TEST_CASE("A pair needs an IoU of at least 0.5", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   const auto p = person(1, 0, 0, 10, 10);
   // Exactly 0.5: intersection 100, union 200
   eval.add(frame_of({p}), {track(1, 0, 0, 10, 20)});
   // 100 / 210 = 0.476
   eval.add(frame_of({p}), {track(1, 0, 0, 10, 21)});
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.true_positives == 1);
   REQUIRE(s.false_positives == 1);
   REQUIRE(s.false_negatives == 1);
@@ -129,9 +129,9 @@ TEST_CASE("A pair needs an IoU of at least 0.5", "[evaluation_multi]")
 
 TEST_CASE("An empty frame with nothing reported scores nothing and divides by nothing", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   eval.add(frame_of({}), {});
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.frames == 1);
   REQUIRE(s.precision == 0.0);
   REQUIRE(s.recall == 0.0);
@@ -145,18 +145,18 @@ TEST_CASE("Two people who cross and have their track ids swapped count two ID sw
   // A walks right along y = 0, B walks left along y = 20; they overlap at x = 120 (frame 3).
   // Track 1 follows A and track 2 follows B up to frame 3; from frame 4 track 1 follows B
   // and track 2 follows A.
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   for (int f = 0; f <= 6; ++f)
   {
     const int ax = 40 * f;
     const int bx = 240 - 40 * f;
     const bool swapped = f >= 4;
-    const af::Detection t1 = swapped ? track(1, bx, 20) : track(1, ax, 0);
-    const af::Detection t2 = swapped ? track(2, ax, 0) : track(2, bx, 20);
+    const tc::Detection t1 = swapped ? track(1, bx, 20) : track(1, ax, 0);
+    const tc::Detection t2 = swapped ? track(2, ax, 0) : track(2, bx, 20);
     eval.add(frame_of({person(1, static_cast<float>(ax), 0), person(2, static_cast<float>(bx), 20)}),
              {t1, t2});
   }
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.true_positives == 14);
   REQUIRE(s.false_positives == 0);
   REQUIRE(s.false_negatives == 0);
@@ -167,7 +167,7 @@ TEST_CASE("Two people who cross and have their track ids swapped count two ID sw
 TEST_CASE("Losing a person and finding them again under a new id is a fragmentation and an ID switch",
           "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   const auto a = person(1, 0, 0);
   eval.add(frame_of({a}), {track(1, 0, 0)});
   eval.add(frame_of({a}), {track(1, 0, 0)});
@@ -175,7 +175,7 @@ TEST_CASE("Losing a person and finding them again under a new id is a fragmentat
   eval.add(frame_of({a}), {});               // still lost: not counted again
   eval.add(frame_of({a}), {track(2, 0, 0)}); // back under another id
   eval.add(frame_of({a}), {track(2, 0, 0)});
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.fragmentations == 1);
   REQUIRE(s.id_switches == 1);
   REQUIRE(s.false_negatives == 2);
@@ -184,13 +184,13 @@ TEST_CASE("Losing a person and finding them again under a new id is a fragmentat
 TEST_CASE("A person who leaves the scene is not fragmented and keeps the same id on return",
           "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   const auto a = person(1, 0, 0);
   eval.add(frame_of({a}), {track(5, 0, 0)});
   eval.add(frame_of({}), {});                // left the view
   eval.add(frame_of({a}), {});               // back, tracker has not caught up
   eval.add(frame_of({a}), {track(5, 0, 0)}); // same id as before the gap
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.fragmentations == 0);
   REQUIRE(s.id_switches == 0);
   REQUIRE(s.false_negatives == 1);
@@ -202,13 +202,13 @@ TEST_CASE("The count range is scored against the number of different people", "[
 {
   const auto run = [](int low, int high)
   {
-    af::MultiTrackEvaluator eval;
+    tc::MultiTrackEvaluator eval;
     eval.add(frame_of({person(1, 0, 0), person(2, 200, 0)}), {});
     eval.add(frame_of({person(2, 200, 0), person(3, 400, 0)}), {}); // three different people in all
-    af::PeopleCount count;
+    tc::PeopleCount count;
     count.low = low;
     count.high = high;
-    count.validity = af::Validity::Fresh;
+    count.validity = tc::Validity::Fresh;
     eval.set_count(count);
     return eval.score();
   };
@@ -243,7 +243,7 @@ TEST_CASE("The count range is scored against the number of different people", "[
   }
   SECTION("not reported")
   {
-    af::MultiTrackEvaluator eval;
+    tc::MultiTrackEvaluator eval;
     eval.add(frame_of({person(1, 0, 0)}), {});
     const auto s = eval.score();
     REQUIRE_FALSE(s.count_reported);
@@ -255,11 +255,11 @@ TEST_CASE("The count range is scored against the number of different people", "[
 
 TEST_CASE("Owner frames are correct, wrong or silent, and acquisition is timed", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   const auto owner = person(1, 0, 0);
   const auto other = person(2, 300, 0);
-  const af::Detection t7 = track(7, 0, 0);
-  const af::Detection t8 = track(8, 300, 0);
+  const tc::Detection t7 = track(7, 0, 0);
+  const tc::Detection t8 = track(8, 300, 0);
 
   eval.add(frame_of({other}), {t8});                  // 0: owner not visible, nothing reported
   eval.add(frame_of({owner, other}, 1), {t7, t8});    // 1: first visible, nothing reported
@@ -269,7 +269,7 @@ TEST_CASE("Owner frames are correct, wrong or silent, and acquisition is timed",
   eval.add(frame_of({other}), {t8}, 7);               // 5: reported while the owner is not visible
   eval.add(frame_of({owner, other}, 1), {t8}, 7);     // 6: owner visible but not tracked
 
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.owner_scored);
   REQUIRE(s.owner_correct_frames == 2);
   REQUIRE(s.owner_wrong_frames == 3);
@@ -280,12 +280,12 @@ TEST_CASE("Owner frames are correct, wrong or silent, and acquisition is timed",
 
 TEST_CASE("An owner that is never reported is never acquired", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   for (int i = 0; i < 3; ++i)
   {
     eval.add(frame_of({person(1, 0, 0)}, 1), {track(7, 0, 0)});
   }
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.owner_scored);
   REQUIRE_FALSE(s.owner_acquired);
   REQUIRE(s.owner_acquire_frames == 3);
@@ -297,16 +297,16 @@ TEST_CASE("An owner that is never reported is never acquired", "[evaluation_mult
 TEST_CASE("A lock on a coasting track is correct and a lock that is lost is counted as missing",
           "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   const auto owner = person(1, 0, 0);
   const auto other = person(2, 300, 0);
   const auto both = frame_of({owner, other}, 1);
   const auto only_other = frame_of({other});
-  const af::Detection t8 = track(8, 300, 0);
-  const af::Detection stray = track(9, 600, 600, 50, 50); // matches nobody
+  const tc::Detection t8 = track(8, 300, 0);
+  const tc::Detection stray = track(9, 600, 600, 50, 50); // matches nobody
 
   eval.add(both, {track(7, 0, 0), t8}, 7);                                    // 0: correct (acquired)
-  eval.add(both, {track(7, 0, 0, 100, 100, af::Validity::Predicted), t8}, 7); // 1: correct while coasting
+  eval.add(both, {track(7, 0, 0, 100, 100, tc::Validity::Predicted), t8}, 7); // 1: correct while coasting
   eval.add(both, {track(7, 0, 0), t8});                                       // 2: lock lost: missing
   eval.add(both, {track(7, 0, 0), t8}, 8);        // 3: locked on the other person: wrong
   eval.add(both, {track(7, 0, 0), t8, stray}, 9); // 4: locked on an unmatched track: wrong
@@ -314,7 +314,7 @@ TEST_CASE("A lock on a coasting track is correct and a lock that is lost is coun
   eval.add(only_other, {t8});                     // 6: owner not visible, none reported: nothing
   eval.add(both, {track(7, 0, 0), t8});           // 7: lock lost again: missing
 
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.owner_correct_frames == 2);
   REQUIRE(s.owner_wrong_frames == 3);
   REQUIRE(s.owner_missing_frames == 2);
@@ -332,12 +332,12 @@ TEST_CASE("A lock on a coasting track is correct and a lock that is lost is coun
 
 TEST_CASE("A silent owner before the first correct lock is not counted as missing", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   const auto t = frame_of({person(1, 0, 0)}, 1);
   eval.add(t, {track(7, 0, 0)});    // no lock yet
   eval.add(t, {track(7, 0, 0)});    // no lock yet
   eval.add(t, {track(7, 0, 0)}, 7); // acquired
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.owner_missing_frames == 0);
   REQUIRE(s.owner_acquire_frames == 2);
 }
@@ -347,10 +347,10 @@ TEST_CASE("A box that is not a number cannot pair with a track or disturb the ot
 {
   const float inf = std::numeric_limits<float>::infinity();
   const float nan = std::numeric_limits<float>::quiet_NaN();
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   eval.add(frame_of({person(1, nan, 0), person(2, 200, 0), person(3, 400, 0, inf, 100)}),
            {track(10, 0, 0), track(11, 200, 0), track(12, 400, 0)});
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.true_positives == 1); // only person 2
   REQUIRE(s.false_negatives == 2);
   REQUIRE(s.false_positives == 2);
@@ -359,18 +359,18 @@ TEST_CASE("A box that is not a number cannot pair with a track or disturb the ot
 
 TEST_CASE("Owner metrics are absent when no owner exists in the truth or the reports", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   eval.add(frame_of({person(1, 0, 0)}), {track(7, 0, 0)});
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE_FALSE(s.owner_scored);
   REQUIRE(s.metrics().count("owner_correct_frames") == 0);
 }
 
 TEST_CASE("Acquisition is zero when the first visible frame is already correct", "[evaluation_multi]")
 {
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   eval.add(frame_of({person(1, 0, 0)}, 1), {track(7, 0, 0)}, 7);
-  const af::MultiTrackScore s = eval.score();
+  const tc::MultiTrackScore s = eval.score();
   REQUIRE(s.owner_acquired);
   REQUIRE(s.owner_acquire_frames == 0);
 }
@@ -380,9 +380,9 @@ TEST_CASE("Acquisition is zero when the first visible frame is already correct",
 namespace
 {
 
-af::GestureWindow window(uint64_t start, uint64_t end, af::IntentKind kind)
+tc::GestureWindow window(uint64_t start, uint64_t end, tc::IntentKind kind)
 {
-  af::GestureWindow w;
+  tc::GestureWindow w;
   w.start = start;
   w.end = end;
   w.kind = kind;
@@ -390,13 +390,13 @@ af::GestureWindow window(uint64_t start, uint64_t end, af::IntentKind kind)
 }
 
 // Runs frames 0 .. frames-1 at 30 fps; `at` lists (frame, kind) for intents issued.
-af::GestureScore run_gestures(const std::vector<af::GestureWindow>& windows, uint64_t frames,
-                              const std::vector<std::pair<uint64_t, af::IntentKind>>& at, uint64_t grace = 15)
+tc::GestureScore run_gestures(const std::vector<tc::GestureWindow>& windows, uint64_t frames,
+                              const std::vector<std::pair<uint64_t, tc::IntentKind>>& at, uint64_t grace = 15)
 {
-  af::GestureEvaluator eval(windows, 30.0, grace);
+  tc::GestureEvaluator eval(windows, 30.0, grace);
   for (uint64_t f = 0; f < frames; ++f)
   {
-    std::vector<af::Intent> issued;
+    std::vector<tc::Intent> issued;
     for (const auto& [frame, kind] : at)
     {
       if (frame == f)
@@ -414,8 +414,8 @@ af::GestureScore run_gestures(const std::vector<af::GestureWindow>& windows, uin
 TEST_CASE("Gesture recall, false triggers, missed recalls and latency on a hand-scored clip",
           "[evaluation_multi]")
 {
-  using af::IntentKind;
-  const std::vector<af::GestureWindow> windows = {
+  using tc::IntentKind;
+  const std::vector<tc::GestureWindow> windows = {
       window(100, 140, IntentKind::Recall),
       window(200, 230, IntentKind::Confirm),
       window(300, 320, IntentKind::PointLeft),
@@ -431,7 +431,7 @@ TEST_CASE("Gesture recall, false triggers, missed recalls and latency on a hand-
       {720, IntentKind::Recall},     // 20 frames (under 1 s) after the last one: same trigger
       {751, IntentKind::Recall},     // 31 frames after 720: a new trigger
   };
-  const af::GestureScore s = run_gestures(windows, 900, at); // 900 frames at 30 fps = 30 s
+  const tc::GestureScore s = run_gestures(windows, 900, at); // 900 frames at 30 fps = 30 s
 
   REQUIRE(s.events == 4);
   REQUIRE(s.detected_events == 2);
@@ -460,7 +460,7 @@ TEST_CASE("Gesture recall, false triggers, missed recalls and latency on a hand-
 
 TEST_CASE("Intents within one second of each other count as one false trigger", "[evaluation_multi]")
 {
-  using af::IntentKind;
+  using tc::IntentKind;
   const auto count = [](std::vector<uint64_t> frames)
   {
     std::vector<std::pair<uint64_t, IntentKind>> at;
@@ -481,17 +481,17 @@ namespace
 struct FalseIntent
 {
   uint64_t frame;
-  af::IntentKind kind;
+  tc::IntentKind kind;
   int track_id;
 };
 
 // No windows at all, so every intent is false. 30 fps, 400 frames.
-af::GestureScore run_false(const std::vector<FalseIntent>& issued)
+tc::GestureScore run_false(const std::vector<FalseIntent>& issued)
 {
-  af::GestureEvaluator eval({}, 30.0);
+  tc::GestureEvaluator eval({}, 30.0);
   for (uint64_t f = 0; f < 400; ++f)
   {
-    std::vector<af::Intent> now;
+    std::vector<tc::Intent> now;
     for (const FalseIntent& i : issued)
     {
       if (i.frame == f)
@@ -508,7 +508,7 @@ af::GestureScore run_false(const std::vector<FalseIntent>& issued)
 
 TEST_CASE("A run of false intents cannot extend itself past one second from its first", "[evaluation_multi]")
 {
-  using af::IntentKind;
+  using tc::IntentKind;
   const auto count = [](std::vector<uint64_t> frames)
   {
     std::vector<FalseIntent> issued;
@@ -529,7 +529,7 @@ TEST_CASE("A run of false intents cannot extend itself past one second from its 
 TEST_CASE("False intents of different kinds or from different people are separate false triggers",
           "[evaluation_multi]")
 {
-  using af::IntentKind;
+  using tc::IntentKind;
   SECTION("a confirm and a point-left 25 frames apart")
   {
     const auto s = run_false({{100, IntentKind::Confirm, 1}, {125, IntentKind::PointLeft, 1}});
@@ -564,7 +564,7 @@ TEST_CASE("False intents of different kinds or from different people are separat
 
 TEST_CASE("False triggers are counted per kind and exposed as metrics", "[evaluation_multi]")
 {
-  using af::IntentKind;
+  using tc::IntentKind;
   const auto s = run_false({{10, IntentKind::Recall, 1},
                             {10, IntentKind::Confirm, 1},
                             {10, IntentKind::PointLeft, 1},
@@ -581,7 +581,7 @@ TEST_CASE("False triggers are counted per kind and exposed as metrics", "[evalua
   REQUIRE(m.at("false_triggers") == 5.0);
   REQUIRE_THAT(s.json(), ContainsSubstring("\"false_point\": 3"));
 
-  const auto names = af::GestureScore::metric_names();
+  const auto names = tc::GestureScore::metric_names();
   REQUIRE(names.count("false_recall") == 1);
   REQUIRE(names.count("false_confirm") == 1);
   REQUIRE(names.count("false_point") == 1);
@@ -592,7 +592,7 @@ TEST_CASE("False triggers are counted per kind and exposed as metrics", "[evalua
 TEST_CASE("An intent just before a window is a false trigger and the event is missed", "[evaluation_multi]")
 {
   const auto s =
-      run_gestures({window(100, 140, af::IntentKind::Recall)}, 300, {{99, af::IntentKind::Recall}});
+      run_gestures({window(100, 140, tc::IntentKind::Recall)}, 300, {{99, tc::IntentKind::Recall}});
   REQUIRE(s.false_triggers == 1);
   REQUIRE(s.missed_recall == 1);
   REQUIRE(s.detected_events == 0);
@@ -601,23 +601,23 @@ TEST_CASE("An intent just before a window is a false trigger and the event is mi
 
 TEST_CASE("Grace frames are configurable", "[evaluation_multi]")
 {
-  const std::vector<af::GestureWindow> w = {window(100, 140, af::IntentKind::Recall)};
-  REQUIRE(run_gestures(w, 300, {{150, af::IntentKind::Recall}}, 10).detected_events == 1);
-  REQUIRE(run_gestures(w, 300, {{151, af::IntentKind::Recall}}, 10).detected_events == 0);
+  const std::vector<tc::GestureWindow> w = {window(100, 140, tc::IntentKind::Recall)};
+  REQUIRE(run_gestures(w, 300, {{150, tc::IntentKind::Recall}}, 10).detected_events == 1);
+  REQUIRE(run_gestures(w, 300, {{151, tc::IntentKind::Recall}}, 10).detected_events == 0);
 }
 
 TEST_CASE("A window the run never reached is not counted as an event", "[evaluation_multi]")
 {
   const auto s =
-      run_gestures({window(100, 140, af::IntentKind::Recall), window(5000, 5040, af::IntentKind::Recall)},
-                   300, {{105, af::IntentKind::Recall}});
+      run_gestures({window(100, 140, tc::IntentKind::Recall), window(5000, 5040, tc::IntentKind::Recall)},
+                   300, {{105, tc::IntentKind::Recall}});
   REQUIRE(s.events == 1);
   REQUIRE(s.missed_recall == 0);
 }
 
 TEST_CASE("A gesture evaluation without frames scores zero", "[evaluation_multi]")
 {
-  const af::GestureScore s = af::GestureEvaluator({}, 30.0).score();
+  const tc::GestureScore s = tc::GestureEvaluator({}, 30.0).score();
   REQUIRE(s.frames == 0);
   REQUIRE(s.false_triggers_per_min == 0.0);
   REQUIRE(s.gesture_recall == 0.0);
@@ -634,7 +634,7 @@ TEST_CASE("People ground truth files are parsed", "[evaluation_multi]")
                  "\n"
                  "{\"index\": 5, \"people\": []}\n"
                  "{\"index\": 6, \"people\": [{\"id\": 2, \"box\": [1, 2, 3, 4]}], \"owner\": null}\n");
-  const auto truth = af::load_people_truth(path);
+  const auto truth = tc::load_people_truth(path);
   REQUIRE(truth.size() == 3);
   REQUIRE(truth.at(0).people.size() == 2);
   REQUIRE(truth.at(0).people[1].id == 2);
@@ -652,7 +652,7 @@ TEST_CASE("Malformed people ground truth names the file and the line", "[evaluat
   {
     const std::string path = write_temp(name, good + bad_line + "\n");
     INFO(what);
-    REQUIRE_THROWS_WITH(af::load_people_truth(path), ContainsSubstring("line 2") && ContainsSubstring(name));
+    REQUIRE_THROWS_WITH(tc::load_people_truth(path), ContainsSubstring("line 2") && ContainsSubstring(name));
   };
 
   fails_at_line_2("people_no_people.jsonl", "{\"index\": 1}", "missing people");
@@ -682,7 +682,7 @@ TEST_CASE("Box values that are not finite or are absurdly large are refused", "[
     const std::string path =
         write_temp(name, good + "{\"index\": 1, \"people\": [{\"id\": 1, \"box\": " + box + "}]}\n");
     INFO(box);
-    REQUIRE_THROWS_WITH(af::load_people_truth(path), ContainsSubstring("line 2") && ContainsSubstring(name));
+    REQUIRE_THROWS_WITH(tc::load_people_truth(path), ContainsSubstring("line 2") && ContainsSubstring(name));
   };
   refused("people_box_1e300.jsonl", "[1, 2, 1e300, 4]"); // inf as a float
   refused("people_box_1e400.jsonl", "[1, 2, 3, 1e400]"); // inf as a double
@@ -691,7 +691,7 @@ TEST_CASE("Box values that are not finite or are absurdly large are refused", "[
   refused("people_box_big_y.jsonl", "[1, 2000000, 3, 4]");
 
   // The limit itself is allowed
-  const auto truth = af::load_people_truth(
+  const auto truth = tc::load_people_truth(
       write_temp("people_box_limit.jsonl",
                  "{\"index\": 0, \"people\": [{\"id\": 1, \"box\": [-1000000, 0, 1000000, 4]}]}\n"));
   REQUIRE(truth.at(0).people[0].box.width == 1000000.0f);
@@ -710,9 +710,9 @@ TEST_CASE("Ground truth files over 64 MB or with a line over 1 MB are refused", 
   };
   const std::string big_people = sized_file("people_too_big.jsonl", kMaxFile + 1);
   const std::string big_gestures = sized_file("gestures_too_big.jsonl", kMaxFile + 1);
-  REQUIRE_THROWS_WITH(af::load_people_truth(big_people),
+  REQUIRE_THROWS_WITH(tc::load_people_truth(big_people),
                       ContainsSubstring("too large") && ContainsSubstring("people_too_big.jsonl"));
-  REQUIRE_THROWS_WITH(af::load_gesture_truth(big_gestures),
+  REQUIRE_THROWS_WITH(tc::load_gesture_truth(big_gestures),
                       ContainsSubstring("too large") && ContainsSubstring("gestures_too_big.jsonl"));
   std::filesystem::remove(big_people);
   std::filesystem::remove(big_gestures);
@@ -723,40 +723,40 @@ TEST_CASE("Ground truth files over 64 MB or with a line over 1 MB are refused", 
   const std::string people_head = "{\"index\": 0, \"people\": [], \"note\": \"";
   const std::string gesture_head = "{\"start\": 1, \"end\": 5, \"gesture\": \"recall\", \"note\": \"";
 
-  REQUIRE_THROWS_WITH(af::load_people_truth(write_temp("people_long_line.jsonl",
+  REQUIRE_THROWS_WITH(tc::load_people_truth(write_temp("people_long_line.jsonl",
                                                        line_of(people_head, "\"}", kMaxLine + 1) + "\n")),
                       ContainsSubstring("too long") && ContainsSubstring("people_long_line.jsonl") &&
                           ContainsSubstring("line 1"));
-  REQUIRE_THROWS_WITH(af::load_gesture_truth(write_temp("gest_long_line.jsonl",
+  REQUIRE_THROWS_WITH(tc::load_gesture_truth(write_temp("gest_long_line.jsonl",
                                                         line_of(gesture_head, "\"}", kMaxLine + 1) + "\n")),
                       ContainsSubstring("too long") && ContainsSubstring("gest_long_line.jsonl"));
 
   // Exactly 1 MB is still fine
   REQUIRE(
-      af::load_people_truth(write_temp("people_max_line.jsonl", line_of(people_head, "\"}", kMaxLine) + "\n"))
+      tc::load_people_truth(write_temp("people_max_line.jsonl", line_of(people_head, "\"}", kMaxLine) + "\n"))
           .size() == 1);
   REQUIRE(
-      af::load_gesture_truth(write_temp("gest_max_line.jsonl", line_of(gesture_head, "\"}", kMaxLine) + "\n"))
+      tc::load_gesture_truth(write_temp("gest_max_line.jsonl", line_of(gesture_head, "\"}", kMaxLine) + "\n"))
           .size() == 1);
 }
 
 TEST_CASE("People ground truth files that cannot be used are refused", "[evaluation_multi]")
 {
-  REQUIRE_THROWS_WITH(af::load_people_truth("no_such_people_truth.jsonl"), ContainsSubstring("cannot open"));
-  REQUIRE_THROWS_WITH(af::load_people_truth(write_temp("people_empty.jsonl", "\n")),
+  REQUIRE_THROWS_WITH(tc::load_people_truth("no_such_people_truth.jsonl"), ContainsSubstring("cannot open"));
+  REQUIRE_THROWS_WITH(tc::load_people_truth(write_temp("people_empty.jsonl", "\n")),
                       ContainsSubstring("no annotated frames"));
 }
 
 TEST_CASE("People ground truth survives a save and a load", "[evaluation_multi]")
 {
-  af::PeopleTruthMap truth;
+  tc::PeopleTruthMap truth;
   truth[3] = frame_of({person(1, 10, 20, 30, 40), person(4, 100.5f, 20, 30, 40)}, 4);
   truth[9] = frame_of({});
   truth[12] = frame_of({person(1, 0, 0, 5, 5)});
 
   const std::string path = write_temp("people_roundtrip.jsonl", "old content that must go\n");
-  af::save_people_truth(truth, path);
-  const auto back = af::load_people_truth(path);
+  tc::save_people_truth(truth, path);
+  const auto back = tc::load_people_truth(path);
 
   REQUIRE(back.size() == 3);
   REQUIRE(back.at(3).people.size() == 2);
@@ -770,29 +770,29 @@ TEST_CASE("People ground truth survives a save and a load", "[evaluation_multi]"
 
 TEST_CASE("Saving to a place that cannot be written fails with an error", "[evaluation_multi]")
 {
-  af::PeopleTruthMap truth;
+  tc::PeopleTruthMap truth;
   truth[0] = frame_of({});
   const auto blocker = write_temp("people_blocker.txt", "a file, not a directory");
-  REQUIRE_THROWS_AS(af::save_people_truth(truth, blocker + "/people.jsonl"), std::runtime_error);
+  REQUIRE_THROWS_AS(tc::save_people_truth(truth, blocker + "/people.jsonl"), std::runtime_error);
 }
 
 TEST_CASE("Gesture ground truth files are parsed", "[evaluation_multi]")
 {
-  const auto windows = af::load_gesture_truth(
+  const auto windows = tc::load_gesture_truth(
       write_temp("gestures_valid.jsonl", "{\"start\": 300, \"end\": 320, \"gesture\": \"point_left\"}\n"
                                          "\n"
                                          "{\"start\": 100, \"end\": 140, \"gesture\": \"recall\"}\n"
                                          "{\"start\": 150, \"end\": 150, \"gesture\": \"confirm\"}\n"));
   REQUIRE(windows.size() == 3);
   REQUIRE(windows[0].start == 100); // sorted by start
-  REQUIRE(windows[0].kind == af::IntentKind::Recall);
+  REQUIRE(windows[0].kind == tc::IntentKind::Recall);
   REQUIRE(windows[1].end == 150);
-  REQUIRE(windows[2].kind == af::IntentKind::PointLeft);
+  REQUIRE(windows[2].kind == tc::IntentKind::PointLeft);
 }
 
 TEST_CASE("A gesture file without windows is valid", "[evaluation_multi]")
 {
-  REQUIRE(af::load_gesture_truth(write_temp("gestures_none.jsonl", "\n")).empty());
+  REQUIRE(tc::load_gesture_truth(write_temp("gestures_none.jsonl", "\n")).empty());
 }
 
 TEST_CASE("Malformed gesture ground truth names the file and the line", "[evaluation_multi]")
@@ -802,7 +802,7 @@ TEST_CASE("Malformed gesture ground truth names the file and the line", "[evalua
   {
     const std::string path = write_temp(name, good + bad_line + "\n");
     INFO(what);
-    REQUIRE_THROWS_WITH(af::load_gesture_truth(path), ContainsSubstring("line 2") && ContainsSubstring(name));
+    REQUIRE_THROWS_WITH(tc::load_gesture_truth(path), ContainsSubstring("line 2") && ContainsSubstring(name));
   };
 
   fails_at_line_2("gest_unknown.jsonl", "{\"start\": 1, \"end\": 5, \"gesture\": \"wave\"}", "unknown name");
@@ -812,48 +812,48 @@ TEST_CASE("Malformed gesture ground truth names the file and the line", "[evalua
   fails_at_line_2("gest_no_name.jsonl", "{\"start\": 1, \"end\": 5}", "missing gesture");
   fails_at_line_2("gest_neg.jsonl", "{\"start\": -1, \"end\": 5, \"gesture\": \"recall\"}", "negative start");
   fails_at_line_2("gest_number.jsonl", "{\"start\": 1, \"end\": 5, \"gesture\": 3}", "gesture not a string");
-  REQUIRE_THROWS_WITH(af::load_gesture_truth("no_such_gestures.jsonl"), ContainsSubstring("cannot open"));
+  REQUIRE_THROWS_WITH(tc::load_gesture_truth("no_such_gestures.jsonl"), ContainsSubstring("cannot open"));
 }
 
 TEST_CASE("An unknown gesture name lists the accepted names", "[evaluation_multi]")
 {
-  REQUIRE_THROWS_WITH(af::load_gesture_truth(write_temp(
+  REQUIRE_THROWS_WITH(tc::load_gesture_truth(write_temp(
                           "gest_names.jsonl", "{\"start\": 1, \"end\": 5, \"gesture\": \"wave\"}\n")),
                       ContainsSubstring("recall") && ContainsSubstring("point_right"));
 }
 
 TEST_CASE("Gesture ground truth survives a save and a load", "[evaluation_multi]")
 {
-  std::vector<af::GestureWindow> windows;
-  af::add_gesture_window(windows, window(200, 230, af::IntentKind::Confirm));
-  af::add_gesture_window(windows, window(100, 140, af::IntentKind::Recall));
+  std::vector<tc::GestureWindow> windows;
+  tc::add_gesture_window(windows, window(200, 230, tc::IntentKind::Confirm));
+  tc::add_gesture_window(windows, window(100, 140, tc::IntentKind::Recall));
   const std::string path = write_temp("gestures_roundtrip.jsonl", "");
-  af::save_gesture_truth(windows, path);
-  const auto back = af::load_gesture_truth(path);
+  tc::save_gesture_truth(windows, path);
+  const auto back = tc::load_gesture_truth(path);
   REQUIRE(back.size() == 2);
-  REQUIRE(back[0].kind == af::IntentKind::Recall);
+  REQUIRE(back[0].kind == tc::IntentKind::Recall);
   REQUIRE(back[1].start == 200);
   REQUIRE_THAT(read_all(path), ContainsSubstring("\"gesture\":\"recall\""));
 }
 
 TEST_CASE("Gesture windows are added in order and removed by frame", "[evaluation_multi]")
 {
-  std::vector<af::GestureWindow> windows;
-  af::add_gesture_window(windows, window(200, 230, af::IntentKind::Confirm));
-  af::add_gesture_window(windows, window(100, 140, af::IntentKind::Recall));
+  std::vector<tc::GestureWindow> windows;
+  tc::add_gesture_window(windows, window(200, 230, tc::IntentKind::Confirm));
+  tc::add_gesture_window(windows, window(100, 140, tc::IntentKind::Recall));
   REQUIRE(windows.front().start == 100);
-  REQUIRE_THROWS_AS(af::add_gesture_window(windows, window(9, 5, af::IntentKind::Recall)),
+  REQUIRE_THROWS_AS(tc::add_gesture_window(windows, window(9, 5, tc::IntentKind::Recall)),
                     std::invalid_argument);
 
-  REQUIRE(af::remove_gesture_windows_at(windows, 150) == 0);
-  REQUIRE(af::remove_gesture_windows_at(windows, 140) == 1); // the end frame is inside
+  REQUIRE(tc::remove_gesture_windows_at(windows, 150) == 0);
+  REQUIRE(tc::remove_gesture_windows_at(windows, 140) == 1); // the end frame is inside
   REQUIRE(windows.size() == 1);
-  REQUIRE(windows.front().kind == af::IntentKind::Confirm);
+  REQUIRE(windows.front().kind == tc::IntentKind::Confirm);
 }
 
 TEST_CASE("Gesture names match the intent names", "[evaluation_multi]")
 {
-  // af_core cannot link af_perception, so the name table in evaluation_multi.cpp repeats
+  // tc_core cannot link tc_perception, so the name table in evaluation_multi.cpp repeats
   // to_string(IntentKind). This walks every IntentKind value from 0 up to the first one
   // to_string does not know, so a kind added to the enum (values stay consecutive) and to
   // to_string is checked here without editing this test. Still extend kExpectedKinds when a
@@ -862,36 +862,36 @@ TEST_CASE("Gesture names match the intent names", "[evaluation_multi]")
   int checked = 0;
   for (int value = 0; value < 64; ++value)
   {
-    const auto kind = static_cast<af::IntentKind>(value);
-    if (std::string(af::to_string(kind)) == "unknown")
+    const auto kind = static_cast<tc::IntentKind>(value);
+    if (std::string(tc::to_string(kind)) == "unknown")
     {
       break;
     }
-    INFO("IntentKind value " << value << " (" << af::to_string(kind) << ")");
-    REQUIRE(std::string(af::gesture_name(kind)) == af::to_string(kind));
-    REQUIRE(af::gesture_from_name(af::to_string(kind)) == std::optional<af::IntentKind>(kind));
+    INFO("IntentKind value " << value << " (" << tc::to_string(kind) << ")");
+    REQUIRE(std::string(tc::gesture_name(kind)) == tc::to_string(kind));
+    REQUIRE(tc::gesture_from_name(tc::to_string(kind)) == std::optional<tc::IntentKind>(kind));
     ++checked;
   }
   REQUIRE(checked == kExpectedKinds);
-  REQUIRE_FALSE(af::gesture_from_name("wave").has_value());
+  REQUIRE_FALSE(tc::gesture_from_name("wave").has_value());
 }
 
-// ── Editing helpers used by aeroforge-annotate ───────────────────────────
+// ── Editing helpers used by tiercel-annotate ───────────────────────────
 
 TEST_CASE("Interpolating a person fills the frames between two keyframes", "[evaluation_multi]")
 {
-  af::PeopleTruthMap truth;
+  tc::PeopleTruthMap truth;
   truth[10] = frame_of({person(1, 0, 0, 100, 100)});
   truth[12] = frame_of({person(2, 500, 500, 10, 10)}); // someone else, already annotated
   truth[14] = frame_of({person(1, 40, 20, 60, 100)});
 
-  REQUIRE(af::interpolate_person(truth, 1, 10, 14) == 3);
+  REQUIRE(tc::interpolate_person(truth, 1, 10, 14) == 3);
 
   const auto box_of = [&](uint64_t frame, int id)
   {
     const auto& people = truth.at(frame).people;
     const auto it =
-        std::find_if(people.begin(), people.end(), [id](const af::PersonTruth& p) { return p.id == id; });
+        std::find_if(people.begin(), people.end(), [id](const tc::PersonTruth& p) { return p.id == id; });
     INFO("person " << id << " on frame " << frame);
     REQUIRE(it != people.end());
     return it->box;
@@ -907,58 +907,58 @@ TEST_CASE("Interpolating a person fills the frames between two keyframes", "[eva
 
 TEST_CASE("Interpolation refuses frames that cannot be interpolated", "[evaluation_multi]")
 {
-  af::PeopleTruthMap truth;
+  tc::PeopleTruthMap truth;
   truth[10] = frame_of({person(1, 0, 0)});
   truth[14] = frame_of({person(2, 0, 0)});
-  REQUIRE_THROWS_AS(af::interpolate_person(truth, 1, 10, 14), std::invalid_argument); // no id 1 at 14
-  REQUIRE_THROWS_AS(af::interpolate_person(truth, 1, 14, 10), std::invalid_argument); // backwards
-  REQUIRE_THROWS_AS(af::interpolate_person(truth, 1, 10, 99), std::invalid_argument); // no frame 99
+  REQUIRE_THROWS_AS(tc::interpolate_person(truth, 1, 10, 14), std::invalid_argument); // no id 1 at 14
+  REQUIRE_THROWS_AS(tc::interpolate_person(truth, 1, 14, 10), std::invalid_argument); // backwards
+  REQUIRE_THROWS_AS(tc::interpolate_person(truth, 1, 10, 99), std::invalid_argument); // no frame 99
   REQUIRE(truth.size() == 2);
 }
 
 TEST_CASE("Annotation editing helpers change only what they say", "[evaluation_multi]")
 {
-  af::PeopleTruthMap truth;
-  REQUIRE(af::next_free_person_id(truth) == 1);
+  tc::PeopleTruthMap truth;
+  REQUIRE(tc::next_free_person_id(truth) == 1);
 
-  af::set_person_box(truth, 1, 0, cv::Rect2f(0, 0, 10, 10));
-  af::set_person_box(truth, 2, 0, cv::Rect2f(50, 0, 10, 10));
-  af::set_person_box(truth, 1, 0, cv::Rect2f(1, 1, 10, 10)); // replaces
+  tc::set_person_box(truth, 1, 0, cv::Rect2f(0, 0, 10, 10));
+  tc::set_person_box(truth, 2, 0, cv::Rect2f(50, 0, 10, 10));
+  tc::set_person_box(truth, 1, 0, cv::Rect2f(1, 1, 10, 10)); // replaces
   REQUIRE(truth.at(0).people.size() == 2);
   REQUIRE(truth.at(0).people[0].box.x == 1.0f);
-  REQUIRE(af::next_free_person_id(truth) == 3);
+  REQUIRE(tc::next_free_person_id(truth) == 3);
 
-  REQUIRE_FALSE(af::previous_people_frame(truth, 0).has_value());
-  af::copy_people_frame(truth, 0, 1);
-  af::copy_people_frame(truth, 1, 2);
+  REQUIRE_FALSE(tc::previous_people_frame(truth, 0).has_value());
+  tc::copy_people_frame(truth, 0, 1);
+  tc::copy_people_frame(truth, 1, 2);
   REQUIRE(truth.at(2).people.size() == 2);
-  REQUIRE(af::previous_people_frame(truth, 2) == std::optional<uint64_t>(1));
-  REQUIRE_THROWS_AS(af::copy_people_frame(truth, 77, 3), std::invalid_argument);
+  REQUIRE(tc::previous_people_frame(truth, 2) == std::optional<uint64_t>(1));
+  REQUIRE_THROWS_AS(tc::copy_people_frame(truth, 77, 3), std::invalid_argument);
   REQUIRE(truth.count(3) == 0);
 
-  af::set_owner_from(truth, 2, 1);
+  tc::set_owner_from(truth, 2, 1);
   REQUIRE_FALSE(truth.at(0).owner.has_value());
   REQUIRE(truth.at(1).owner == std::optional<int>(2));
   REQUIRE(truth.at(2).owner == std::optional<int>(2));
 
-  REQUIRE(af::remove_person(truth, 2, 2)); // the owner leaves frame 2
+  REQUIRE(tc::remove_person(truth, 2, 2)); // the owner leaves frame 2
   REQUIRE_FALSE(truth.at(2).owner.has_value());
   REQUIRE(truth.at(2).people.size() == 1);
-  REQUIRE_FALSE(af::remove_person(truth, 2, 2));
+  REQUIRE_FALSE(tc::remove_person(truth, 2, 2));
   REQUIRE(truth.at(1).owner == std::optional<int>(2)); // other frames unchanged
 
   // Owner is set only where the person is present
-  af::set_owner_from(truth, 2, 1);
+  tc::set_owner_from(truth, 2, 1);
   REQUIRE(truth.at(1).owner == std::optional<int>(2));
   REQUIRE_FALSE(truth.at(2).owner.has_value());
 
-  REQUIRE(af::previous_frame_with_person(truth, 2, 2) == std::optional<uint64_t>(1));
-  REQUIRE_FALSE(af::previous_frame_with_person(truth, 2, 0).has_value());
+  REQUIRE(tc::previous_frame_with_person(truth, 2, 2) == std::optional<uint64_t>(1));
+  REQUIRE_FALSE(tc::previous_frame_with_person(truth, 2, 0).has_value());
 
   // Everything the helpers make is a file the loader accepts
   const std::string path = write_temp("people_edited.jsonl", "");
-  af::save_people_truth(truth, path);
-  REQUIRE(af::load_people_truth(path).size() == 3);
+  tc::save_people_truth(truth, path);
+  REQUIRE(tc::load_people_truth(path).size() == 3);
 }
 
 // ── Metric names ─────────────────────────────────────────────────────────
@@ -966,9 +966,9 @@ TEST_CASE("Annotation editing helpers change only what they say", "[evaluation_m
 TEST_CASE("Metric names are unique across the three evaluations and cover what is measured",
           "[evaluation_multi]")
 {
-  const auto tracking = af::TrackingScore::metric_names();
-  const auto multi = af::MultiTrackScore::metric_names();
-  const auto gesture = af::GestureScore::metric_names();
+  const auto tracking = tc::TrackingScore::metric_names();
+  const auto multi = tc::MultiTrackScore::metric_names();
+  const auto gesture = tc::GestureScore::metric_names();
   REQUIRE_FALSE(tracking.empty());
   REQUIRE_FALSE(multi.empty());
   REQUIRE_FALSE(gesture.empty());
@@ -988,9 +988,9 @@ TEST_CASE("Metric names are unique across the three evaluations and cover what i
   REQUIRE(gesture.count("point_left_recall") == 1);
 
   // What an evaluation measures is always a name that a gate accepts
-  af::MultiTrackEvaluator eval;
+  tc::MultiTrackEvaluator eval;
   eval.add(frame_of({person(1, 0, 0)}, 1), {track(7, 0, 0)}, 7);
-  eval.set_count(af::PeopleCount{1, 1, af::Validity::Fresh});
+  eval.set_count(tc::PeopleCount{1, 1, tc::Validity::Fresh});
   for (const auto& [name, value] : eval.score().metrics())
   {
     INFO(name << " = " << value);
@@ -1001,10 +1001,10 @@ TEST_CASE("Metric names are unique across the three evaluations and cover what i
 
 TEST_CASE("The single-target score exposes its numbers as metrics", "[evaluation_multi]")
 {
-  af::TrackingEvaluator eval;
-  af::GroundTruth gt;
+  tc::TrackingEvaluator eval;
+  tc::GroundTruth gt;
   gt.box = cv::Rect2f(0, 0, 40, 40);
-  af::Detection d;
+  tc::Detection d;
   d.bbox = cv::Rect(0, 0, 40, 40);
   d.centroid = cv::Point2f(20, 20);
   eval.add(gt, &d);
@@ -1015,5 +1015,5 @@ TEST_CASE("The single-target score exposes its numbers as metrics", "[evaluation
   REQUIRE(m.at("losses") == 1.0);
   REQUIRE(m.at("mean_iou") == Approx(score.mean_iou));
   REQUIRE(m.at("success_auc") == Approx(score.success_auc));
-  REQUIRE(m.size() == af::TrackingScore::metric_names().size());
+  REQUIRE(m.size() == tc::TrackingScore::metric_names().size());
 }

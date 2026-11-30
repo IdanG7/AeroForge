@@ -1,4 +1,4 @@
-#include "aeroforge/recording.hpp"
+#include "tiercel/recording.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -9,7 +9,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -351,7 +351,7 @@ bool RecordingWriter::open(const std::string& dir, const RecordingMeta& meta)
   }
 
   const json meta_json = {{"format", kRecordingFormat},
-                          {"aeroforge_version", meta.aeroforge_version},
+                          {"tiercel_version", meta.tiercel_version},
                           {"source", redact_url_credentials(meta.source)},
                           {"width", meta.width},
                           {"height", meta.height},
@@ -520,7 +520,8 @@ Recording load_recording(const std::string& dir)
                                " is not supported (this build reads format " +
                                std::to_string(kRecordingFormat) + ")");
     }
-    rec.meta.aeroforge_version = m.value("aeroforge_version", "");
+    // Recordings made before the project was renamed carry the old key
+    rec.meta.tiercel_version = m.value("tiercel_version", m.value("aeroforge_version", ""));
     rec.meta.source = m.value("source", "");
     rec.meta.width = m.at("width").get<int>();
     rec.meta.height = m.at("height").get<int>();
@@ -547,4 +548,4 @@ Recording load_recording(const std::string& dir)
   return rec;
 }
 
-} // namespace af
+} // namespace tc

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -50,4 +50,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace af
+} // namespace tc

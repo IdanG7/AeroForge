@@ -1,4 +1,4 @@
-#include "aeroforge/sha256.hpp"
+#include "tiercel/sha256.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -14,12 +14,12 @@ namespace
 
 std::string hash_of(const std::string& text)
 {
-  return af::sha256_hex(text.data(), text.size());
+  return tc::sha256_hex(text.data(), text.size());
 }
 
 std::string write_temp(const char* name, const std::string& bytes)
 {
-  const auto dir = std::filesystem::temp_directory_path() / "aeroforge_tests";
+  const auto dir = std::filesystem::temp_directory_path() / "tiercel_tests";
   std::filesystem::create_directories(dir);
   const auto path = dir / name;
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -60,7 +60,7 @@ TEST_CASE("sha256 of one million a characters fed in uneven chunks matches the p
   const std::string data(1000000, 'a');
   const size_t sizes[] = {1, 63, 64, 65, 1000, 4097, 7};
 
-  af::Sha256 hasher;
+  tc::Sha256 hasher;
   size_t offset = 0;
   size_t next = 0;
   while (offset < data.size())
@@ -80,24 +80,24 @@ TEST_CASE("sha256 of one million a characters fed in uneven chunks matches the p
 TEST_CASE("sha256 of a file equals the hash of the same bytes in memory", "[sha256]")
 {
   const std::string small = patterned_bytes(100);
-  REQUIRE(af::sha256_file(write_temp("sha256_small.bin", small)) == hash_of(small));
+  REQUIRE(tc::sha256_file(write_temp("sha256_small.bin", small)) == hash_of(small));
 
   const std::string empty;
-  REQUIRE(af::sha256_file(write_temp("sha256_empty.bin", empty)) == hash_of(empty));
+  REQUIRE(tc::sha256_file(write_temp("sha256_empty.bin", empty)) == hash_of(empty));
 }
 
 TEST_CASE("sha256 of a file longer than one read chunk equals the in-memory hash", "[sha256]")
 {
   const std::string large = patterned_bytes(200003);
-  REQUIRE(af::sha256_file(write_temp("sha256_large.bin", large)) == hash_of(large));
+  REQUIRE(tc::sha256_file(write_temp("sha256_large.bin", large)) == hash_of(large));
 }
 
 TEST_CASE("sha256 of a missing file throws a runtime error naming the path", "[sha256]")
 {
-  const auto missing = std::filesystem::temp_directory_path() / "aeroforge_tests" / "no_such_file.bin";
+  const auto missing = std::filesystem::temp_directory_path() / "tiercel_tests" / "no_such_file.bin";
   std::filesystem::remove(missing);
-  REQUIRE_THROWS_AS(af::sha256_file(missing.string()), std::runtime_error);
-  REQUIRE_THROWS_WITH(af::sha256_file(missing.string()), ContainsSubstring("sha256: cannot open"));
+  REQUIRE_THROWS_AS(tc::sha256_file(missing.string()), std::runtime_error);
+  REQUIRE_THROWS_WITH(tc::sha256_file(missing.string()), ContainsSubstring("sha256: cannot open"));
 }
 
 TEST_CASE("Messages that end at or next to a block boundary hash correctly", "[sha256]")
@@ -116,13 +116,13 @@ TEST_CASE("Messages that end at or next to a block boundary hash correctly", "[s
     {
       bytes[i] = static_cast<unsigned char>((i * 7 + 3) % 251);
     }
-    REQUIRE(af::sha256_hex(bytes.data(), bytes.size()) == expected);
+    REQUIRE(tc::sha256_hex(bytes.data(), bytes.size()) == expected);
   }
 }
 
 TEST_CASE("A finished hash cannot be read twice or extended", "[sha256][failure]")
 {
-  af::Sha256 hash;
+  tc::Sha256 hash;
   hash.update("abc", 3);
   REQUIRE(hash.hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   REQUIRE_THROWS_AS(hash.hex(), std::logic_error);

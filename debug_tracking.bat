@@ -50,7 +50,7 @@ echo.
 echo ===========================================
 echo All checks passed!
 echo.
-echo When you run aeroforge-track.exe, check the console for:
+echo When you run tiercel-track.exe, check the console for:
 echo   [PyTrackingDetector] Starting Python subprocess
 echo   [PyTrackingDetector] Subprocess started successfully
 echo.

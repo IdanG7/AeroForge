@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-namespace af
+namespace tc
 {
 
 // Incremental SHA-256 (FIPS 180-4).
@@ -34,4 +34,4 @@ std::string sha256_hex(const void* data, size_t size);
 // Streams the file in binary chunks. Throws std::runtime_error if it cannot be opened.
 std::string sha256_file(const std::string& path);
 
-} // namespace af
+} // namespace tc

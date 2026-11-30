@@ -15,7 +15,7 @@
 // distributions are implementation-defined, and the scenes must be the same on every
 // compiler. Nothing depends on wall-clock time.
 
-#include "aeroforge/core.hpp"
+#include "tiercel/core.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -101,7 +101,7 @@ struct SceneFrame
   double t_s;  // time of this frame
   double dt_s; // time since the previous frame (nominal 1/fps for the first)
   std::vector<TruthBox> truth;
-  std::vector<af::Detection> detections;
+  std::vector<tc::Detection> detections;
 };
 
 namespace detail
@@ -126,13 +126,13 @@ inline double iou(const cv::Rect& a, const cv::Rect& b)
   return uni > 0.0 ? inter / uni : 0.0;
 }
 
-inline af::Detection make_detection(const cv::Rect& box, double score)
+inline tc::Detection make_detection(const cv::Rect& box, double score)
 {
-  af::Detection d;
+  tc::Detection d;
   d.bbox = box;
   d.centroid = {static_cast<float>(box.x + box.width / 2.0), static_cast<float>(box.y + box.height / 2.0)};
   d.score = static_cast<float>(score);
-  d.validity = af::Validity::Fresh;
+  d.validity = tc::Validity::Fresh;
   return d;
 }
 

@@ -24,7 +24,7 @@ Your Windows drives are mounted under `/mnt/` in WSL.
 
 ```bash
 # Open WSL (search "Ubuntu" in Start menu)
-cd /mnt/d/Projects/AeroForge
+cd /mnt/d/Projects/Tiercel
 ```
 
 ## Step 3: Install Linux Build Tools
@@ -55,7 +55,7 @@ sudo apt install -y \
 sudo apt install -y python3 python3-pip python3-venv
 
 # Navigate to python directory
-cd /mnt/d/Projects/AeroForge/python
+cd /mnt/d/Projects/Tiercel/python
 
 # Create virtual environment
 python3 -m venv venv
@@ -95,8 +95,8 @@ python download_models.py
 ## Step 6: Test Python Wrapper
 
 ```bash
-# Go back to AeroForge python directory
-cd /mnt/d/Projects/AeroForge/python
+# Go back to Tiercel python directory
+cd /mnt/d/Projects/Tiercel/python
 
 # Make sure venv is activated
 source venv/bin/activate
@@ -115,10 +115,10 @@ The script is waiting for input. Press Ctrl+C to exit.
 
 **If it works, the Python side is ready! ✅**
 
-## Step 7: Build AeroForge in WSL
+## Step 7: Build Tiercel in WSL
 
 ```bash
-cd /mnt/d/Projects/AeroForge
+cd /mnt/d/Projects/Tiercel
 
 # Create build directory for Linux
 mkdir -p build/linux-rel
@@ -127,10 +127,10 @@ cd build/linux-rel
 # Configure CMake
 cmake ../.. \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DAEROFORGE_WITH_IMGUI=ON \
-    -DAEROFORGE_WITH_DJI=OFF \
-    -DAEROFORGE_BUILD_TESTS=ON \
-    -DAEROFORGE_BUILD_APPS=ON
+    -DTIERCEL_WITH_IMGUI=ON \
+    -DTIERCEL_WITH_DJI=OFF \
+    -DTIERCEL_BUILD_TESTS=ON \
+    -DTIERCEL_BUILD_APPS=ON
 
 # Build
 cmake --build . -j$(nproc)
@@ -160,16 +160,16 @@ Download and install **VcXsrv** (free):
 export DISPLAY=$(cat /etc/resolv.conf | grep nameserver | awk '{print $2}'):0
 ```
 
-### Run AeroForge!
+### Run Tiercel!
 
 ```bash
-cd /mnt/d/Projects/AeroForge
+cd /mnt/d/Projects/Tiercel
 
 # Make sure Python venv is activated
 source python/venv/bin/activate
 
 # Run the tracker
-./build/linux-rel/apps/track/aeroforge-track --config configs/track_default.yaml
+./build/linux-rel/apps/track/tiercel-track --config configs/track_default.yaml
 ```
 
 The GUI should open! 🎉
@@ -209,7 +209,7 @@ Should print `OK`.
 ### "Subprocess not running"
 
 Make sure:
-1. Python venv is activated before running aeroforge-track
+1. Python venv is activated before running tiercel-track
 2. Wrapper script is executable:
    ```bash
    chmod +x python/pytracking_wrapper.py
@@ -238,7 +238,7 @@ Let me know if you want me to implement native Windows support!
 ```bash
 # 1. Open WSL (Ubuntu)
 # 2. Navigate to project
-cd /mnt/d/Projects/AeroForge
+cd /mnt/d/Projects/Tiercel
 
 # 3. Activate Python environment
 source python/venv/bin/activate
@@ -247,7 +247,7 @@ source python/venv/bin/activate
 export DISPLAY=$(cat /etc/resolv.conf | grep nameserver | awk '{print $2}'):0
 
 # 5. Run
-./build/linux-rel/apps/track/aeroforge-track --config configs/track_default.yaml
+./build/linux-rel/apps/track/tiercel-track --config configs/track_default.yaml
 ```
 
 ### Add to .bashrc for convenience:
@@ -271,6 +271,6 @@ echo 'export DISPLAY=$(cat /etc/resolv.conf | grep nameserver | awk "{print \$2}
 ## Next Steps
 
 Once you have it working:
-1. Try different trackers (edit `apps/track/aeroforge-track.cpp:960`)
+1. Try different trackers (edit `apps/track/tiercel-track.cpp:960`)
 2. Adjust camera settings in config file
 3. Test with different objects and lighting conditions

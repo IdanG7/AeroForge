@@ -2,7 +2,7 @@
 
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 // Minimum-cost assignment of rows to columns (Hungarian / Kuhn-Munkres).
@@ -21,4 +21,4 @@ namespace af
 // Returns one entry per row: the column that row is paired with, or -1 if it is unpaired.
 std::vector<int> solve_assignment(const std::vector<std::vector<double>>& cost, double max_cost);
 
-} // namespace af
+} // namespace tc

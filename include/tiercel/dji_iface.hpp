@@ -5,7 +5,7 @@
 #include <Eigen/Core>
 #include <memory>
 
-namespace af
+namespace tc
 {
 
 // What a vehicle backend can do. Callers must check these instead of assuming: a backend
@@ -47,10 +47,10 @@ public:
 };
 
 // ──────────────────────────────────────────────────────────────────────────
-// Factory (gated by build flag AEROFORGE_WITH_DJI)
+// Factory (gated by build flag TIERCEL_WITH_DJI)
 // ──────────────────────────────────────────────────────────────────────────
 
-#ifdef AEROFORGE_WITH_DJI
+#ifdef TIERCEL_WITH_DJI
 std::unique_ptr<IDrone> make_dji_drone();
 #endif
 
@@ -59,4 +59,4 @@ std::unique_ptr<IDrone> make_dji_drone();
 // arrives for 0.5 s of simulated time the vehicle brakes to a hover.
 std::unique_ptr<IDrone> make_mock_drone();
 
-} // namespace af
+} // namespace tc

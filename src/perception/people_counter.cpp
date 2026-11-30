@@ -28,7 +28,7 @@
 
 #include "people_counter.hpp"
 
-#include "aeroforge/perception.hpp"
+#include "tiercel/perception.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,7 +36,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -332,4 +332,4 @@ std::unique_ptr<IPerceptionModule> make_people_count_module(const ModuleConfig& 
   return std::make_unique<PeopleCountModule>(params);
 }
 
-} // namespace af
+} // namespace tc

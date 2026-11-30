@@ -1,6 +1,6 @@
-#include "aeroforge/config.hpp"
-#include "aeroforge/perception.hpp"
-#include "aeroforge/sha256.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/perception.hpp"
+#include "tiercel/sha256.hpp"
 
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
@@ -27,7 +27,7 @@
 
 // Declared again from src/perception/pose_dnn.cpp (no header: only this test uses them).
 // Keep both sets of declarations identical.
-namespace af
+namespace tc
 {
 using PosePoints = std::array<cv::Point3f, kBodyKeypoints>;
 namespace pose_detail
@@ -38,7 +38,7 @@ PosePoints decode_simcc(const cv::Mat& simcc_x, const cv::Mat& simcc_y, double s
 std::unique_ptr<IPerceptionModule> make_pose_module_with_model(const ModuleConfig& config,
                                                                cv::Size input_size, CropModel model);
 } // namespace pose_detail
-} // namespace af
+} // namespace tc
 
 using Catch::Matchers::ContainsSubstring;
 namespace fs = std::filesystem;
@@ -48,25 +48,25 @@ namespace
 
 const cv::Size kInput(192, 256); // RTMPose input, W x H
 
-af::ModuleConfig pose_config(af::ConfigMap params = {})
+tc::ModuleConfig pose_config(tc::ConfigMap params = {})
 {
-  af::ModuleConfig config;
+  tc::ModuleConfig config;
   config.name = "pose";
   config.type = "pose_rtmpose";
   config.params = std::move(params);
   return config;
 }
 
-af::Frame frame_of(int width, int height)
+tc::Frame frame_of(int width, int height)
 {
-  af::Frame frame;
+  tc::Frame frame;
   frame.img = cv::Mat(height, width, CV_8UC3, cv::Scalar(30, 30, 30));
   return frame;
 }
 
-af::Detection person(int id, cv::Rect box, af::Validity validity = af::Validity::Fresh)
+tc::Detection person(int id, cv::Rect box, tc::Validity validity = tc::Validity::Fresh)
 {
-  af::Detection det;
+  tc::Detection det;
   det.id = id;
   det.bbox = box;
   det.centroid = cv::Point2f(box.x + box.width / 2.0f, box.y + box.height / 2.0f);
@@ -76,9 +76,9 @@ af::Detection person(int id, cv::Rect box, af::Validity validity = af::Validity:
 
 // `count` people in a row, ids first_id upwards, 60 wide and 160 or more tall (each a little
 // taller than the one before). They fit a 1000 x 400 frame up to 13 people.
-std::vector<af::Detection> crowd(int count, int first_id = 1)
+std::vector<tc::Detection> crowd(int count, int first_id = 1)
 {
-  std::vector<af::Detection> people;
+  std::vector<tc::Detection> people;
   for (int i = 0; i < count; ++i)
   {
     people.push_back(person(first_id + i, {10 + i * 70, 20, 60, 160 + 3 * i}));
@@ -87,7 +87,7 @@ std::vector<af::Detection> crowd(int count, int first_id = 1)
 }
 
 // The track ids that have an entry in the output, and the ones whose entry is Fresh
-std::set<int> ids_in(const af::PerceptionOutput& out)
+std::set<int> ids_in(const tc::PerceptionOutput& out)
 {
   std::set<int> ids;
   for (const auto& entry : out.keypoints)
@@ -97,12 +97,12 @@ std::set<int> ids_in(const af::PerceptionOutput& out)
   return ids;
 }
 
-std::set<int> fresh_in(const af::PerceptionOutput& out)
+std::set<int> fresh_in(const tc::PerceptionOutput& out)
 {
   std::set<int> ids;
   for (const auto& entry : out.keypoints)
   {
-    if (entry.second.validity == af::Validity::Fresh)
+    if (entry.second.validity == tc::Validity::Fresh)
     {
       ids.insert(entry.first);
     }
@@ -148,13 +148,13 @@ struct FakeModel
   float x{96.0f};
   std::vector<cv::Size> crop_sizes;
 
-  af::pose_detail::CropModel callable()
+  tc::pose_detail::CropModel callable()
   {
     return [this](const cv::Mat& crop)
     {
       ++runs;
       crop_sizes.push_back(crop.size());
-      af::PosePoints points{};
+      tc::PosePoints points{};
       for (auto& p : points)
       {
         p = cv::Point3f(x, 128.0f, confidence);
@@ -184,7 +184,7 @@ bool env_is_one(const char* name)
 
 std::string source_path(const std::string& relative)
 {
-  return (fs::path(AF_SOURCE_DIR) / relative).string();
+  return (fs::path(TC_SOURCE_DIR) / relative).string();
 }
 
 struct Truth
@@ -236,32 +236,32 @@ struct StillsResult
 
 // Runs the module on every annotated still, one tracked person per image with the annotated
 // box. Prints per-image errors.
-StillsResult run_stills(af::IPerceptionModule& module, const char* label)
+StillsResult run_stills(tc::IPerceptionModule& module, const char* label)
 {
   StillsResult r;
   double total_ms = 0.0;
   for (const auto& t : read_truth())
   {
-    af::Frame frame;
+    tc::Frame frame;
     frame.img = cv::imread(source_path("tests/data/pose/" + t.image), cv::IMREAD_COLOR);
     REQUIRE_FALSE(frame.img.empty());
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     const auto start = std::chrono::steady_clock::now();
     module.update(frame, {person(1, t.box)}, out);
     total_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     REQUIRE(out.keypoints.count(1) == 1);
-    const af::Keypoints& kp = out.keypoints.at(1);
+    const tc::Keypoints& kp = out.keypoints.at(1);
 
     ++r.images;
-    r.fresh += kp.validity == af::Validity::Fresh ? 1 : 0;
+    r.fresh += kp.validity == tc::Validity::Fresh ? 1 : 0;
     const double scale = std::max(t.box.width, t.box.height);
     double mean_z = 0.0;
     for (const auto& p : kp.points)
     {
-      mean_z += p.z / static_cast<double>(af::kBodyKeypoints);
+      mean_z += p.z / static_cast<double>(tc::kBodyKeypoints);
     }
     std::cout << "  [" << label << "] " << t.image
-              << (kp.validity == af::Validity::Fresh ? " fresh" : " NOT fresh") << ", mean confidence "
+              << (kp.validity == tc::Validity::Fresh ? " fresh" : " NOT fresh") << ", mean confidence "
               << std::round(mean_z * 100.0) / 100.0 << ", error / box side:";
     for (const auto& [index, truth_point] : t.points)
     {
@@ -281,14 +281,14 @@ StillsResult run_stills(af::IPerceptionModule& module, const char* label)
   return r;
 }
 
-// Skips the calling test when the model file is absent. With AEROFORGE_REQUIRE_MODELS=1 a
+// Skips the calling test when the model file is absent. With TIERCEL_REQUIRE_MODELS=1 a
 // model that tools/fetch_models.cmake fetches (has a manifest) must be present instead.
 #define REQUIRE_MODEL_OR_SKIP(path, has_manifest)                                                            \
   do                                                                                                         \
   {                                                                                                          \
     if (!fs::is_regular_file(path))                                                                          \
     {                                                                                                        \
-      if ((has_manifest) && env_is_one("AEROFORGE_REQUIRE_MODELS"))                                          \
+      if ((has_manifest) && env_is_one("TIERCEL_REQUIRE_MODELS"))                                            \
       {                                                                                                      \
         FAIL("model " << (path) << " is missing; run cmake -P tools/fetch_models.cmake");                    \
       }                                                                                                      \
@@ -299,7 +299,7 @@ StillsResult run_stills(af::IPerceptionModule& module, const char* label)
 constexpr int kMinStills = 4;
 
 // Skips the calling test when there are fewer than kMinStills annotated stills (a missing
-// truth file counts as none). With AEROFORGE_REQUIRE_MODELS=1 (set for these tests by ctest,
+// truth file counts as none). With TIERCEL_REQUIRE_MODELS=1 (set for these tests by ctest,
 // see tests/unit/CMakeLists.txt) it fails instead: an accuracy test whose data went missing
 // must not pass by not running.
 #define REQUIRE_STILLS_OR_SKIP()                                                                             \
@@ -312,7 +312,7 @@ constexpr int kMinStills = 4;
           (fs::is_regular_file(truth_path()) ? "only " + std::to_string(stills_found) + " annotated stills"  \
                                              : "the truth file is missing") +                                \
           " (" + truth_path() + "); at least " + std::to_string(kMinStills) + " are needed";                 \
-      if (env_is_one("AEROFORGE_REQUIRE_MODELS"))                                                            \
+      if (env_is_one("TIERCEL_REQUIRE_MODELS"))                                                              \
       {                                                                                                      \
         FAIL(why);                                                                                           \
       }                                                                                                      \
@@ -326,27 +326,27 @@ constexpr int kMinStills = 4;
 
 TEST_CASE("Pose parameters are checked when the module is built", "[pose][config]")
 {
-  using P = af::ConfigMap;
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"model", std::string("openpose")}})),
+  using P = tc::ConfigMap;
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"model", std::string("openpose")}})),
                       ContainsSubstring("model") && ContainsSubstring("rtmpose") &&
                           ContainsSubstring("mediapipe_pose"));
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"max_poeple", 2}})),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"max_poeple", 2}})),
                       ContainsSubstring("unknown parameter 'max_poeple'"));
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"max_people", 0}})),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"max_people", 0}})),
                       ContainsSubstring("max_people"));
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"max_people", 1.5}})),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"max_people", 1.5}})),
                       ContainsSubstring("max_people"));
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"min_box_px", -1}})),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"min_box_px", -1}})),
                       ContainsSubstring("min_box_px"));
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"min_mean_confidence", 1.5}})),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"min_mean_confidence", 1.5}})),
                       ContainsSubstring("min_mean_confidence"));
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"model_path", 3}})),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"model_path", 3}})),
                       ContainsSubstring("model_path") && ContainsSubstring("string"));
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(P{{"model_path", std::string("no/such/model.onnx")}})),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(P{{"model_path", std::string("no/such/model.onnx")}})),
                       ContainsSubstring("no/such/model.onnx") && ContainsSubstring("not found"));
 
   // The injected-model factory reads the same settings
-  REQUIRE_THROWS_WITH(af::pose_detail::make_pose_module_with_model(pose_config(P{{"max_people", -2}}), kInput,
+  REQUIRE_THROWS_WITH(tc::pose_detail::make_pose_module_with_model(pose_config(P{{"max_people", -2}}), kInput,
                                                                    FakeModel{}.callable()),
                       ContainsSubstring("max_people"));
 }
@@ -354,26 +354,26 @@ TEST_CASE("Pose parameters are checked when the module is built", "[pose][config
 TEST_CASE("A model file whose SHA-256 does not match is refused before it is loaded",
           "[pose][config][safety]")
 {
-  const fs::path dir = fs::temp_directory_path() / "aeroforge_tests" / "pose";
+  const fs::path dir = fs::temp_directory_path() / "tiercel_tests" / "pose";
   fs::create_directories(dir);
   const std::string path = (dir / "not_a_model.onnx").string();
   {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << "not a model";
   }
-  const std::string actual = af::sha256_file(path);
+  const std::string actual = tc::sha256_file(path);
   const std::string wrong(64, '0');
 
-  af::ConfigMap params{{"model_path", path}, {"sha256", wrong}};
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(params)),
+  tc::ConfigMap params{{"model_path", path}, {"sha256", wrong}};
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(params)),
                       ContainsSubstring("does not match") && ContainsSubstring(actual));
 
   params["sha256"] = std::string("abc");
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(params)), ContainsSubstring("64 hexadecimal"));
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(params)), ContainsSubstring("64 hexadecimal"));
 
   // With the right hash the check passes and loading is what fails (the file is not a network)
   params["sha256"] = actual;
-  REQUIRE_THROWS_WITH(af::make_pose_module(pose_config(params)),
+  REQUIRE_THROWS_WITH(tc::make_pose_module(pose_config(params)),
                       ContainsSubstring("cannot load model") || ContainsSubstring("does not run"));
 }
 
@@ -382,19 +382,19 @@ TEST_CASE("A model file whose SHA-256 does not match is refused before it is loa
 TEST_CASE("A box shorter than min_box_px is Invalid and the model is not run", "[pose]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"min_box_px", 80}}), kInput,
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"min_box_px", 80}}), kInput,
                                                            model.callable());
-  af::PerceptionOutput out;
+  tc::PerceptionOutput out;
   pose->update(frame_of(640, 480), {person(3, {100, 100, 40, 79}), person(4, {300, 100, 40, 80})}, out);
-  REQUIRE(out.keypoints.at(3).validity == af::Validity::Invalid);
-  REQUIRE(out.keypoints.at(4).validity == af::Validity::Fresh);
+  REQUIRE(out.keypoints.at(3).validity == tc::Validity::Invalid);
+  REQUIRE(out.keypoints.at(4).validity == tc::Validity::Fresh);
   REQUIRE(model.runs == 1);
 
   SECTION("only the part of the box inside the frame counts")
   {
-    af::PerceptionOutput clipped;
+    tc::PerceptionOutput clipped;
     pose->update(frame_of(640, 480), {person(5, {300, 420, 40, 120})}, clipped); // 60 px inside
-    REQUIRE(clipped.keypoints.at(5).validity == af::Validity::Invalid);
+    REQUIRE(clipped.keypoints.at(5).validity == tc::Validity::Invalid);
     REQUIRE(model.runs == 1);
   }
 }
@@ -402,22 +402,22 @@ TEST_CASE("A box shorter than min_box_px is Invalid and the model is not run", "
 TEST_CASE("A track that is only predicted is Unavailable and the model is not run", "[pose]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config(), kInput, model.callable());
-  af::PerceptionOutput out;
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config(), kInput, model.callable());
+  tc::PerceptionOutput out;
   pose->update(frame_of(640, 480),
-               {person(1, {100, 50, 100, 300}, af::Validity::Predicted),
-                person(2, {300, 50, 100, 300}, af::Validity::Stale)},
+               {person(1, {100, 50, 100, 300}, tc::Validity::Predicted),
+                person(2, {300, 50, 100, 300}, tc::Validity::Stale)},
                out);
-  REQUIRE(out.keypoints.at(1).validity == af::Validity::Unavailable);
-  REQUIRE(out.keypoints.at(2).validity == af::Validity::Unavailable);
+  REQUIRE(out.keypoints.at(1).validity == tc::Validity::Unavailable);
+  REQUIRE(out.keypoints.at(2).validity == tc::Validity::Unavailable);
   REQUIRE(model.runs == 0);
 }
 
 TEST_CASE("Detections without a track id are ignored", "[pose]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config(), kInput, model.callable());
-  af::PerceptionOutput out;
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config(), kInput, model.callable());
+  tc::PerceptionOutput out;
   pose->update(frame_of(640, 480), {person(-1, {100, 50, 100, 300}), person(-7, {300, 50, 100, 300})}, out);
   REQUIRE(out.keypoints.empty());
   REQUIRE(model.runs == 0);
@@ -426,16 +426,16 @@ TEST_CASE("Detections without a track id are ignored", "[pose]")
 TEST_CASE("At most max_people are run and the people left out get no entry", "[pose]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 2}}), kInput,
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 2}}), kInput,
                                                            model.callable());
-  af::PerceptionOutput out;
+  tc::PerceptionOutput out;
   pose->update(frame_of(800, 600),
                {person(1, {10, 10, 70, 150}), person(2, {100, 10, 120, 400}), person(3, {300, 10, 90, 300}),
-                person(4, {500, 10, 60, 100}, af::Validity::Predicted)},
+                person(4, {500, 10, 60, 100}, tc::Validity::Predicted)},
                out);
   REQUIRE(model.runs == 2);
   REQUIRE(fresh_in(out).size() == 2);
-  REQUIRE(out.keypoints.at(4).validity == af::Validity::Unavailable); // not measured: has its entry
+  REQUIRE(out.keypoints.at(4).validity == tc::Validity::Unavailable); // not measured: has its entry
   REQUIRE(out.keypoints.size() == 3);                                 // one of 1, 2, 3 has no entry
   for (const auto& size : model.crop_sizes)
   {
@@ -447,20 +447,20 @@ TEST_CASE("The owner is run on every frame, even behind more people than max_peo
           "[pose][owner][rotation]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 3}}), kInput,
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 3}}), kInput,
                                                            model.callable());
   // Three large boxes (near) and a small one (far): the far one is the owner
-  const std::vector<af::Detection> tracked = {person(1, {10, 20, 120, 400}), person(2, {200, 20, 120, 380}),
+  const std::vector<tc::Detection> tracked = {person(1, {10, 20, 120, 400}), person(2, {200, 20, 120, 380}),
                                               person(3, {400, 20, 120, 360}), person(9, {700, 20, 40, 100})};
 
   SECTION("it counts towards max_people, so two of the others are run")
   {
     for (int frame = 0; frame < 6; ++frame)
     {
-      af::PerceptionOutput out;
+      tc::PerceptionOutput out;
       out.owner_id = 9;
       pose->update(frame_of(1000, 600), tracked, out);
-      REQUIRE(out.keypoints.at(9).validity == af::Validity::Fresh);
+      REQUIRE(out.keypoints.at(9).validity == tc::Validity::Fresh);
       REQUIRE(out.keypoints.size() == 3);
     }
     REQUIRE(model.runs == 18);
@@ -468,7 +468,7 @@ TEST_CASE("The owner is run on every frame, even behind more people than max_peo
 
   SECTION("without an owner the far person is left out like anyone else")
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     pose->update(frame_of(1000, 600), tracked, out);
     REQUIRE(out.keypoints.size() == 3);
     REQUIRE(model.runs == 3);
@@ -478,17 +478,17 @@ TEST_CASE("The owner is run on every frame, even behind more people than max_peo
 TEST_CASE("The owner is only given a slot when it can be run", "[pose][owner][rotation]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 3}}), kInput,
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 3}}), kInput,
                                                            model.callable());
-  std::vector<af::Detection> tracked = crowd(5);
+  std::vector<tc::Detection> tracked = crowd(5);
 
   SECTION("an owner that was only predicted is Unavailable and uses no slot")
   {
-    tracked.push_back(person(9, {700, 20, 40, 100}, af::Validity::Predicted));
-    af::PerceptionOutput out;
+    tracked.push_back(person(9, {700, 20, 40, 100}, tc::Validity::Predicted));
+    tc::PerceptionOutput out;
     out.owner_id = 9;
     pose->update(frame_of(1000, 600), tracked, out);
-    REQUIRE(out.keypoints.at(9).validity == af::Validity::Unavailable);
+    REQUIRE(out.keypoints.at(9).validity == tc::Validity::Unavailable);
     REQUIRE(fresh_in(out).size() == 3);
     REQUIRE(model.runs == 3);
   }
@@ -496,17 +496,17 @@ TEST_CASE("The owner is only given a slot when it can be run", "[pose][owner][ro
   SECTION("an owner whose box is too short is Invalid and uses no slot")
   {
     tracked.push_back(person(9, {700, 20, 20, 30}));
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     out.owner_id = 9;
     pose->update(frame_of(1000, 600), tracked, out);
-    REQUIRE(out.keypoints.at(9).validity == af::Validity::Invalid);
+    REQUIRE(out.keypoints.at(9).validity == tc::Validity::Invalid);
     REQUIRE(fresh_in(out).size() == 3);
     REQUIRE(model.runs == 3);
   }
 
   SECTION("an owner id that is not among the tracks changes nothing")
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     out.owner_id = 77;
     pose->update(frame_of(1000, 600), tracked, out);
     REQUIRE(fresh_in(out).size() == 3);
@@ -516,9 +516,9 @@ TEST_CASE("The owner is only given a slot when it can be run", "[pose][owner][ro
 
   SECTION("with max_people 1 the owner takes the only slot")
   {
-    auto single = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 1}}), kInput,
+    auto single = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 1}}), kInput,
                                                                model.callable());
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     out.owner_id = 4;
     single->update(frame_of(1000, 600), tracked, out);
     REQUIRE(ids_in(out) == std::set<int>{4});
@@ -540,7 +540,7 @@ TEST_CASE("With more people than slots, everyone is run in turn", "[pose][rotati
                              << (c.with_owner ? ", one is the owner" : ""))
     {
       FakeModel model;
-      auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", c.slots}}), kInput,
+      auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", c.slots}}), kInput,
                                                                model.callable());
       // Everyone but the owner shares the slots the owner leaves. They are all served within
       // ceil(others / slots left) frames.
@@ -552,7 +552,7 @@ TEST_CASE("With more people than slots, everyone is run in turn", "[pose][rotati
       std::vector<std::set<int>> served;
       for (int frame = 0; frame < 4 * window + 3; ++frame)
       {
-        af::PerceptionOutput out;
+        tc::PerceptionOutput out;
         if (c.with_owner)
         {
           out.owner_id = 1;
@@ -583,16 +583,16 @@ TEST_CASE("With more people than slots, everyone is run in turn", "[pose][rotati
 TEST_CASE("A person who stays is not starved by people who come and go", "[pose][rotation]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 2}}), kInput,
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 2}}), kInput,
                                                            model.callable());
   // Three people stay (small boxes). Every frame a new, larger person appears for that frame only.
   std::vector<int> last_run(4, -1);
   for (int frame = 0; frame < 30; ++frame)
   {
-    const std::vector<af::Detection> tracked = {person(1, {10, 20, 60, 160}), person(2, {100, 20, 60, 160}),
+    const std::vector<tc::Detection> tracked = {person(1, {10, 20, 60, 160}), person(2, {100, 20, 60, 160}),
                                                 person(3, {200, 20, 60, 160}),
                                                 person(100 + frame, {400, 20, 120, 380})};
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     pose->update(frame_of(1000, 600), tracked, out);
     const std::set<int> run = fresh_in(out);
     for (int id = 1; id <= 3; ++id)
@@ -613,17 +613,17 @@ TEST_CASE("Leaving people out because of max_people is logged once per run", "[p
   {
     LogCapture log;
     FakeModel model;
-    auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 2}}), kInput,
+    auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 2}}), kInput,
                                                              model.callable());
     for (int frame = 0; frame < 10; ++frame)
     {
-      af::PerceptionOutput out;
+      tc::PerceptionOutput out;
       pose->update(frame_of(1000, 400), crowd(5), out);
     }
     pose->reset(); // a tracking reset in the middle of the run does not make it say so again
     for (int frame = 0; frame < 10; ++frame)
     {
-      af::PerceptionOutput out;
+      tc::PerceptionOutput out;
       pose->update(frame_of(1000, 400), crowd(5), out);
     }
     REQUIRE(log.lines_containing("max_people") == 1);
@@ -634,11 +634,11 @@ TEST_CASE("Leaving people out because of max_people is logged once per run", "[p
   {
     LogCapture log;
     FakeModel model;
-    auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 5}}), kInput,
+    auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"max_people", 5}}), kInput,
                                                              model.callable());
     for (int frame = 0; frame < 10; ++frame)
     {
-      af::PerceptionOutput out;
+      tc::PerceptionOutput out;
       pose->update(frame_of(1000, 400), crowd(5), out);
     }
     REQUIRE(log.lines_containing("max_people") == 0);
@@ -648,39 +648,39 @@ TEST_CASE("Leaving people out because of max_people is logged once per run", "[p
 TEST_CASE("Low mean confidence or a non-finite value gives Invalid", "[pose]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config({{"min_mean_confidence", 0.5}}),
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config({{"min_mean_confidence", 0.5}}),
                                                            kInput, model.callable());
   const auto run = [&]()
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     pose->update(frame_of(640, 480), {person(1, {100, 50, 100, 300})}, out);
     return out.keypoints.at(1);
   };
 
   model.confidence = 0.5f;
-  REQUIRE(run().validity == af::Validity::Fresh);
+  REQUIRE(run().validity == tc::Validity::Fresh);
   model.confidence = 0.49f;
-  REQUIRE(run().validity == af::Validity::Invalid);
+  REQUIRE(run().validity == tc::Validity::Invalid);
   model.confidence = 3.0f; // raw scores above 1 are clamped
   REQUIRE(run().points[0].z == 1.0f);
   model.confidence = 0.9f;
   model.x = std::numeric_limits<float>::quiet_NaN();
-  REQUIRE(run().validity == af::Validity::Invalid);
+  REQUIRE(run().validity == tc::Validity::Invalid);
   model.x = std::numeric_limits<float>::infinity();
-  REQUIRE(run().validity == af::Validity::Invalid);
+  REQUIRE(run().validity == tc::Validity::Invalid);
 }
 
 TEST_CASE("Empty or non-colour frames produce nothing", "[pose]")
 {
   FakeModel model;
-  auto pose = af::pose_detail::make_pose_module_with_model(pose_config(), kInput, model.callable());
-  const std::vector<af::Detection> tracked = {person(1, {100, 50, 100, 300})};
+  auto pose = tc::pose_detail::make_pose_module_with_model(pose_config(), kInput, model.callable());
+  const std::vector<tc::Detection> tracked = {person(1, {100, 50, 100, 300})};
 
-  af::PerceptionOutput out;
-  pose->update(af::Frame{}, tracked, out);
+  tc::PerceptionOutput out;
+  pose->update(tc::Frame{}, tracked, out);
   REQUIRE(out.keypoints.empty());
 
-  af::Frame grey;
+  tc::Frame grey;
   grey.img = cv::Mat(480, 640, CV_8UC1, cv::Scalar(0));
   pose->update(grey, tracked, out);
   REQUIRE(out.keypoints.empty());
@@ -695,7 +695,7 @@ TEST_CASE("The crop keeps the model's aspect ratio and pads the box by 25 percen
   // Tall box (narrower than 192:256): the width grows. Wide box: the height grows.
   for (const cv::Rect box : {cv::Rect(100, 50, 60, 300), cv::Rect(40, 200, 400, 100)})
   {
-    const cv::Matx23d m = af::pose_detail::frame_to_crop(box, kInput);
+    const cv::Matx23d m = tc::pose_detail::frame_to_crop(box, kInput);
     REQUIRE(m(0, 0) == Catch::Approx(m(1, 1))); // same scale on both axes: no stretching
     REQUIRE(m(0, 1) == 0.0);
     REQUIRE(m(1, 0) == 0.0);
@@ -720,7 +720,7 @@ TEST_CASE("Keypoints found in the crop are mapped back to the frame", "[pose][ge
     cv::cvtColor(crop, grey, cv::COLOR_BGR2GRAY);
     cv::Point at;
     cv::minMaxLoc(grey, nullptr, nullptr, nullptr, &at);
-    af::PosePoints points{};
+    tc::PosePoints points{};
     for (auto& p : points)
     {
       p = cv::Point3f(static_cast<float>(at.x), static_cast<float>(at.y), 1.0f);
@@ -728,7 +728,7 @@ TEST_CASE("Keypoints found in the crop are mapped back to the frame", "[pose][ge
     return points;
   };
   auto pose =
-      af::pose_detail::make_pose_module_with_model(pose_config({{"min_box_px", 10}}), kInput, brightest);
+      tc::pose_detail::make_pose_module_with_model(pose_config({{"min_box_px", 10}}), kInput, brightest);
 
   struct Case
   {
@@ -739,14 +739,14 @@ TEST_CASE("Keypoints found in the crop are mapped back to the frame", "[pose][ge
   for (const Case c : {Case{{200, 100, 100, 250}, {240, 180}}, Case{{-60, 100, 120, 260}, {20, 300}},
                        Case{{400, 300, 90, 260}, {450, 470}}, Case{{100, 50, 300, 120}, {350, 90}}})
   {
-    af::Frame frame = frame_of(640, 480);
+    tc::Frame frame = frame_of(640, 480);
     cv::circle(frame.img, c.dot, 2, cv::Scalar(255, 255, 255), cv::FILLED);
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     pose->update(frame, {person(9, c.box)}, out);
-    const af::Keypoints& kp = out.keypoints.at(9);
-    REQUIRE(kp.validity == af::Validity::Fresh);
+    const tc::Keypoints& kp = out.keypoints.at(9);
+    REQUIRE(kp.validity == tc::Validity::Fresh);
     // One crop pixel is at most 1 / scale frame pixels; allow two of them
-    const cv::Matx23d m = af::pose_detail::frame_to_crop(c.box, kInput);
+    const cv::Matx23d m = tc::pose_detail::frame_to_crop(c.box, kInput);
     const double tolerance = 2.0 / m(0, 0);
     CAPTURE(c.box, c.dot, kp.points[0].x, kp.points[0].y);
     REQUIRE(std::abs(kp.points[0].x - c.dot.x) <= tolerance);
@@ -766,7 +766,7 @@ TEST_CASE("SimCC outputs decode to argmax over the split ratio, scored by the sm
     simcc_x.at<float>(0, k, 10 * k + 1) = 0.25f + 0.01f * static_cast<float>(k);
     simcc_y.at<float>(0, k, 20 * k + 3) = 0.6f;
   }
-  const af::PosePoints points = af::pose_detail::decode_simcc(simcc_x, simcc_y, 2.0);
+  const tc::PosePoints points = tc::pose_detail::decode_simcc(simcc_x, simcc_y, 2.0);
   for (size_t k = 0; k < points.size(); ++k)
   {
     REQUIRE(points[k].x == Catch::Approx((10.0 * static_cast<double>(k) + 1.0) / 2.0));
@@ -775,7 +775,7 @@ TEST_CASE("SimCC outputs decode to argmax over the split ratio, scored by the sm
   }
 
   const int wrong[] = {1, 16, 384};
-  REQUIRE_THROWS(af::pose_detail::decode_simcc(cv::Mat(3, wrong, CV_32F), simcc_y, 2.0));
+  REQUIRE_THROWS(tc::pose_detail::decode_simcc(cv::Mat(3, wrong, CV_32F), simcc_y, 2.0));
 }
 
 // ── Real models on annotated stills ───────────────────────────────────────
@@ -808,7 +808,7 @@ TEST_CASE("RTMPose finds the arm keypoints on annotated stills", "[pose][model][
   REQUIRE_MODEL_OR_SKIP(path, false); // no manifest: the model ships only in a zip archive
   REQUIRE_STILLS_OR_SKIP();
 
-  auto pose = af::make_pose_module(pose_config({{"model", std::string("rtmpose")}, {"model_path", path}}));
+  auto pose = tc::make_pose_module(pose_config({{"model", std::string("rtmpose")}, {"model_path", path}}));
   require_measured_accuracy(run_stills(*pose, "rtmpose-t"));
 }
 
@@ -819,6 +819,6 @@ TEST_CASE("MediaPipe pose finds the arm keypoints on annotated stills", "[pose][
   REQUIRE_STILLS_OR_SKIP();
 
   auto pose =
-      af::make_pose_module(pose_config({{"model", std::string("mediapipe_pose")}, {"model_path", path}}));
+      tc::make_pose_module(pose_config({{"model", std::string("mediapipe_pose")}, {"model_path", path}}));
   require_measured_accuracy(run_stills(*pose, "mediapipe"));
 }

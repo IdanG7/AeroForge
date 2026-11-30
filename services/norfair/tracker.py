@@ -1,4 +1,4 @@
-"""Norfair tracker wrapper for AeroForge."""
+"""Norfair tracker wrapper for Tiercel."""
 
 import numpy as np
 from norfair import Detection, Tracker
@@ -58,34 +58,34 @@ class NorfairTrackerWrapper:
 
         Args:
             dt: Time delta since last update (seconds)
-            detections: List of detection dicts from AeroForge
+            detections: List of detection dicts from Tiercel
 
         Returns:
-            List of tracked detection dicts in AeroForge format
+            List of tracked detection dicts in Tiercel format
         """
-        # Convert AeroForge detections to Norfair format
-        norfair_detections = [self._aeroforge_to_norfair(det) for det in detections]
+        # Convert Tiercel detections to Norfair format
+        norfair_detections = [self._tiercel_to_norfair(det) for det in detections]
 
         # Update Norfair tracker
         tracked_objects = self.tracker.update(detections=norfair_detections, period=int(dt * 1000))
 
-        # Convert Norfair tracked objects back to AeroForge format
-        tracked_detections = [self._norfair_to_aeroforge(obj) for obj in tracked_objects]
+        # Convert Norfair tracked objects back to Tiercel format
+        tracked_detections = [self._norfair_to_tiercel(obj) for obj in tracked_objects]
 
         logger.debug(f"Tracked {len(tracked_detections)} objects from {len(detections)} detections")
 
         return tracked_detections
 
-    def _aeroforge_to_norfair(self, detection: Dict[str, Any]) -> Detection:
+    def _tiercel_to_norfair(self, detection: Dict[str, Any]) -> Detection:
         """
-        Convert AeroForge detection to Norfair format.
+        Convert Tiercel detection to Norfair format.
 
         Norfair works with points, so we convert bbox to 5 points:
         - Centroid (center point)
         - 4 corners (top-left, top-right, bottom-right, bottom-left)
 
         Args:
-            detection: AeroForge detection dict
+            detection: Tiercel detection dict
 
         Returns:
             Norfair Detection object
@@ -112,15 +112,15 @@ class NorfairTrackerWrapper:
             data={"original_id": detection["id"]}
         )
 
-    def _norfair_to_aeroforge(self, tracked_obj) -> Dict[str, Any]:
+    def _norfair_to_tiercel(self, tracked_obj) -> Dict[str, Any]:
         """
-        Convert Norfair tracked object back to AeroForge format.
+        Convert Norfair tracked object back to Tiercel format.
 
         Args:
             tracked_obj: Norfair TrackedObject
 
         Returns:
-            AeroForge detection dict
+            Tiercel detection dict
         """
         # Extract points (estimated state from Kalman filter)
         points = tracked_obj.estimate  # shape: (5, 2)

@@ -1,7 +1,7 @@
-#include "aeroforge/config.hpp"
-#include "aeroforge/ipc/msgpack_serializer.hpp"
-#include "aeroforge/modules.hpp"
-#include "aeroforge/pipeline.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/ipc/msgpack_serializer.hpp"
+#include "tiercel/modules.hpp"
+#include "tiercel/pipeline.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -11,10 +11,10 @@
 #include <string>
 #include <vector>
 
-using af::Detection;
-using af::ipc::MessagePackSerializer;
 using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
+using tc::Detection;
+using tc::ipc::MessagePackSerializer;
 
 namespace
 {
@@ -35,7 +35,7 @@ Detection make_detection(int id, int x, int y, int w, int h, float score)
 }
 
 // A socket path nothing listens on (and, on Windows, a transport that does not exist).
-const char* kNoService = "/tmp/aeroforge_test_no_such_service.sock";
+const char* kNoService = "/tmp/tiercel_test_no_such_service.sock";
 
 } // namespace
 
@@ -182,14 +182,14 @@ TEST_CASE("Malformed Norfair responses are rejected without throwing", "[norfair
 
 TEST_CASE("Norfair tracker factory validates its parameters", "[norfair]")
 {
-  REQUIRE_THROWS_AS(af::make_norfair_tracker("", 500, false, 10.0), std::invalid_argument);
-  REQUIRE_THROWS_AS(af::make_norfair_tracker(kNoService, 0, false, 10.0), std::invalid_argument);
-  REQUIRE_THROWS_AS(af::make_norfair_tracker(kNoService, 500, false, 0.0), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::make_norfair_tracker("", 500, false, 10.0), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::make_norfair_tracker(kNoService, 0, false, 10.0), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::make_norfair_tracker(kNoService, 500, false, 0.0), std::invalid_argument);
 }
 
 TEST_CASE("Norfair tracker passes detections through when the service is unreachable", "[norfair]")
 {
-  auto tracker = af::make_norfair_tracker(kNoService, 100, false, 10.0);
+  auto tracker = tc::make_norfair_tracker(kNoService, 100, false, 10.0);
 
   REQUIRE(tracker->update(0.033, {}).empty());
 
@@ -220,10 +220,10 @@ pipeline:
     - name: tracker
       type: norfair
       params:
-        socket_path: "/tmp/aeroforge_test_no_such_service.sock"
+        socket_path: "/tmp/tiercel_test_no_such_service.sock"
         timeout_ms: 100
         auto_reconnect: false
 )";
-  const af::PipelineConfig cfg = af::parse_config(yaml, "test");
-  REQUIRE_NOTHROW(af::Pipeline(cfg));
+  const tc::PipelineConfig cfg = tc::parse_config(yaml, "test");
+  REQUIRE_NOTHROW(tc::Pipeline(cfg));
 }

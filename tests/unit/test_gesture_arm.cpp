@@ -1,7 +1,7 @@
 #include "../support/synthetic_pose.hpp"
-#include "aeroforge/config.hpp"
-#include "aeroforge/perception.hpp"
 #include "perception/gesture_arm.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/perception.hpp"
 
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
@@ -27,7 +27,7 @@ using synthpose::Noise;
 using synthpose::Posture;
 using synthpose::Rng;
 
-namespace gs = af::gesture;
+namespace gs = tc::gesture;
 
 namespace
 {
@@ -44,7 +44,7 @@ const Posture kConfirm{kOut, kOut};
 const Posture kPointLeft{kOut, kHang};
 const Posture kPointRight{kHang, kOut};
 
-af::Keypoints fig(const Posture& posture, const Body& body = Body{})
+tc::Keypoints fig(const Posture& posture, const Body& body = Body{})
 {
   return synthpose::figure(body, posture);
 }
@@ -55,7 +55,7 @@ std::optional<gs::Pose> classify(const Posture& posture, const Body& body = Body
 }
 
 // The same figure with the confidence of some keypoints set
-af::Keypoints with_confidence(af::Keypoints kp, std::initializer_list<size_t> indices, float z)
+tc::Keypoints with_confidence(tc::Keypoints kp, std::initializer_list<size_t> indices, float z)
 {
   for (size_t i : indices)
   {
@@ -66,7 +66,7 @@ af::Keypoints with_confidence(af::Keypoints kp, std::initializer_list<size_t> in
 
 // ── A rig that feeds the state machine at 30 fps ───────────────────────────
 
-using People = std::map<int, af::Keypoints>;
+using People = std::map<int, tc::Keypoints>;
 
 class Rig
 {
@@ -75,7 +75,7 @@ public:
 
   // One frame at the next 1/30 s tick
   void frame(const People& people, std::optional<int> owner = std::nullopt,
-             af::Validity owner_validity = af::Validity::Fresh)
+             tc::Validity owner_validity = tc::Validity::Fresh)
   {
     at(static_cast<double>(tick_) / 30.0, people, owner, owner_validity);
     ++tick_;
@@ -83,9 +83,9 @@ public:
 
   // One frame at an explicit time (does not move the 30 fps tick)
   void at(double t, const People& people, std::optional<int> owner = std::nullopt,
-          af::Validity owner_validity = af::Validity::Fresh)
+          tc::Validity owner_validity = tc::Validity::Fresh)
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     out.keypoints = people;
     out.owner_id = owner;
     out.owner_validity = owner_validity;
@@ -96,7 +96,7 @@ public:
 
   // Frames covering `seconds`
   void hold(double seconds, const People& people, std::optional<int> owner = std::nullopt,
-            af::Validity owner_validity = af::Validity::Fresh)
+            tc::Validity owner_validity = tc::Validity::Fresh)
   {
     const int n = static_cast<int>(std::lround(seconds * 30.0));
     for (int i = 0; i < n; ++i)
@@ -105,21 +105,21 @@ public:
     }
   }
 
-  void hold(double seconds, const af::Keypoints& kp, std::optional<int> owner = std::nullopt)
+  void hold(double seconds, const tc::Keypoints& kp, std::optional<int> owner = std::nullopt)
   {
     hold(seconds, People{{1, kp}}, owner);
   }
 
   double now() const { return static_cast<double>(tick_) / 30.0; }
 
-  size_t count(af::IntentKind kind) const
+  size_t count(tc::IntentKind kind) const
   {
     return static_cast<size_t>(std::count_if(intents.begin(), intents.end(),
-                                             [kind](const af::Intent& i) { return i.kind == kind; }));
+                                             [kind](const tc::Intent& i) { return i.kind == kind; }));
   }
 
   gs::GestureStateMachine machine;
-  std::vector<af::Intent> intents;
+  std::vector<tc::Intent> intents;
   size_t last_frame_intents{0};
 
 private:
@@ -133,15 +133,15 @@ gs::GestureParams no_owner_needed()
   return p;
 }
 
-// The module on its own, with the error wrapped the way af::Perception wraps it. Built
-// directly because af::Perception also checks the module order, and a config with gestures
+// The module on its own, with the error wrapped the way tc::Perception wraps it. Built
+// directly because tc::Perception also checks the module order, and a config with gestures
 // and no keypoint source is (rightly) refused there.
-std::unique_ptr<af::IPerceptionModule> build_module(const af::PipelineConfig& config)
+std::unique_ptr<tc::IPerceptionModule> build_module(const tc::PipelineConfig& config)
 {
-  const af::ModuleConfig& mod = config.perception.at(0);
+  const tc::ModuleConfig& mod = config.perception.at(0);
   try
   {
-    return af::make_gesture_arm_module(mod);
+    return tc::make_gesture_arm_module(mod);
   }
   catch (const std::exception& e)
   {
@@ -149,9 +149,9 @@ std::unique_ptr<af::IPerceptionModule> build_module(const af::PipelineConfig& co
   }
 }
 
-af::PipelineConfig gesture_config(const std::string& params_yaml)
+tc::PipelineConfig gesture_config(const std::string& params_yaml)
 {
-  return af::parse_config("pipeline:\n  input:\n    type: webcam\n  perception:\n    - type: gesture_arm\n"
+  return tc::parse_config("pipeline:\n  input:\n    type: webcam\n  perception:\n    - type: gesture_arm\n"
                           "      name: arms\n" +
                               params_yaml,
                           "test");
@@ -266,12 +266,12 @@ TEST_CASE("A recall needs both wrists clearly above the shoulders and above the 
 
   // 0.56 sw up is above the nose and above the 0.5 minimum, but below the eyes: with
   // the eyes seen it is not a recall (the arms are still level enough for a T pose)
-  const af::Keypoints between = fig(straight(112.0));
+  const tc::Keypoints between = fig(straight(112.0));
   REQUIRE(gs::classify_pose(between) == gs::Pose::Confirm);
-  const af::Keypoints eyes_lost = with_confidence(between, {synthpose::LEye, synthpose::REye}, 0.0f);
+  const tc::Keypoints eyes_lost = with_confidence(between, {synthpose::LEye, synthpose::REye}, 0.0f);
   REQUIRE(gs::classify_pose(eyes_lost) == gs::Pose::Recall);
   // Nothing known about the head: only the height above the shoulders counts
-  const af::Keypoints head_lost =
+  const tc::Keypoints head_lost =
       with_confidence(between, {synthpose::Nose, synthpose::LEye, synthpose::REye}, 0.0f);
   REQUIRE(gs::classify_pose(head_lost) == gs::Pose::Recall);
 
@@ -281,7 +281,7 @@ TEST_CASE("A recall needs both wrists clearly above the shoulders and above the 
 
 TEST_CASE("A recall needs the elbows above the shoulders or the arms near vertical", "[gesture][geometry]")
 {
-  const af::Keypoints no_head_check = [](const af::Keypoints& kp) {
+  const tc::Keypoints no_head_check = [](const tc::Keypoints& kp) {
     return with_confidence(kp, {synthpose::Nose, synthpose::LEye, synthpose::REye}, 0.0f);
   }(fig(Posture{Arm{80.0, 180.0}, Arm{80.0, 180.0}}));
   // Elbows 0.14 sw below the shoulders, hands 0.56 sw above them, arms 54 degrees off vertical
@@ -307,7 +307,7 @@ TEST_CASE("A T pose needs both arms straight and level and pointing outward", "[
   REQUIRE_FALSE(classify(Posture{Arm{-90.0, -90.0}, Arm{-90.0, -90.0}}).has_value());
   // An arm that points at the camera is too short in the image to be a straight, level arm
   Body near_camera;
-  af::Keypoints kp = fig(kConfirm, near_camera);
+  tc::Keypoints kp = fig(kConfirm, near_camera);
   for (size_t wrist : {static_cast<size_t>(synthpose::LWrist), static_cast<size_t>(synthpose::RWrist)})
   {
     const size_t elbow = wrist - 2;
@@ -335,9 +335,9 @@ TEST_CASE("A point needs exactly one straight level arm and the other arm down",
 
 TEST_CASE("A keypoint with low confidence makes the poses that need it unclassifiable", "[gesture][geometry]")
 {
-  const af::Keypoints recall = fig(kRecall);
-  const af::Keypoints confirm = fig(kConfirm);
-  const af::Keypoints point = fig(kPointLeft);
+  const tc::Keypoints recall = fig(kRecall);
+  const tc::Keypoints confirm = fig(kConfirm);
+  const tc::Keypoints point = fig(kPointLeft);
 
   SECTION("shoulders and wrists are needed by every pose")
   {
@@ -365,7 +365,7 @@ TEST_CASE("A keypoint with low confidence makes the poses that need it unclassif
 
   SECTION("the threshold is a parameter")
   {
-    const af::Keypoints dim = with_confidence(confirm, {synthpose::LWrist}, 0.5f);
+    const tc::Keypoints dim = with_confidence(confirm, {synthpose::LWrist}, 0.5f);
     REQUIRE(gs::classify_pose(dim) == gs::Pose::Confirm);
     gs::PoseParams strict;
     strict.min_keypoint_confidence = 0.6f;
@@ -379,14 +379,14 @@ TEST_CASE("A keypoint with low confidence makes the poses that need it unclassif
 
 TEST_CASE("Keypoints that are not Fresh are never classified", "[gesture][geometry]")
 {
-  for (af::Validity v :
-       {af::Validity::Predicted, af::Validity::Stale, af::Validity::Invalid, af::Validity::Unavailable})
+  for (tc::Validity v :
+       {tc::Validity::Predicted, tc::Validity::Stale, tc::Validity::Invalid, tc::Validity::Unavailable})
   {
     for (const Posture& posture : {kRecall, kConfirm, kPointLeft, kPointRight})
     {
-      af::Keypoints kp = fig(posture);
+      tc::Keypoints kp = fig(posture);
       kp.validity = v;
-      INFO("validity " << af::to_string(v));
+      INFO("validity " << tc::to_string(v));
       REQUIRE_FALSE(gs::classify_pose(kp).has_value());
     }
   }
@@ -397,14 +397,14 @@ TEST_CASE("Non-finite coordinates are never classified", "[gesture][geometry]")
   for (size_t i : {static_cast<size_t>(synthpose::LWrist), static_cast<size_t>(synthpose::RShoulder),
                    static_cast<size_t>(synthpose::LElbow)})
   {
-    af::Keypoints kp = fig(kConfirm);
+    tc::Keypoints kp = fig(kConfirm);
     kp.points[i].x = std::numeric_limits<float>::quiet_NaN();
     REQUIRE_FALSE(gs::classify_pose(kp).has_value());
     kp = fig(kConfirm);
     kp.points[i].y = std::numeric_limits<float>::infinity();
     REQUIRE_FALSE(gs::classify_pose(kp).has_value());
   }
-  af::Keypoints kp = fig(kConfirm);
+  tc::Keypoints kp = fig(kConfirm);
   kp.points[synthpose::LWrist].z = std::numeric_limits<float>::quiet_NaN();
   REQUIRE_FALSE(gs::classify_pose(kp).has_value());
 }
@@ -412,7 +412,7 @@ TEST_CASE("Non-finite coordinates are never classified", "[gesture][geometry]")
 TEST_CASE("Shoulders too close together fall back on the hips for scale, or give up", "[gesture][geometry]")
 {
   // A person turned sideways: the shoulders almost overlap, the torso is 100 px long
-  af::Keypoints kp = fig(kRecall);
+  tc::Keypoints kp = fig(kRecall);
   const float cx = kp.points[synthpose::Nose].x;
   kp.points[synthpose::LShoulder].x = cx + 1.0f;
   kp.points[synthpose::RShoulder].x = cx - 1.0f;
@@ -435,7 +435,7 @@ TEST_CASE("Shoulders too close together fall back on the hips for scale, or give
   REQUIRE_FALSE(gs::classify_pose(with_confidence(kp, {synthpose::LHip, synthpose::RHip}, 0.0f)).has_value());
 
   // Turned sideways, "outward" is undefined: a T pose is refused
-  af::Keypoints t = fig(kConfirm);
+  tc::Keypoints t = fig(kConfirm);
   t.points[synthpose::LShoulder].x = t.points[synthpose::Nose].x + 1.0f;
   t.points[synthpose::RShoulder].x = t.points[synthpose::Nose].x - 1.0f;
   t.points[synthpose::LHip].x = t.points[synthpose::Nose].x + 1.0f;
@@ -465,7 +465,7 @@ TEST_CASE("A pose already held stays recognised a little past its threshold", "[
   std::optional<gs::Pose> held;
   for (int i = 0; i < 40; ++i)
   {
-    const af::Keypoints kp = fig(drooping(i % 2 == 0 ? 24.0 : 27.0));
+    const tc::Keypoints kp = fig(drooping(i % 2 == 0 ? 24.0 : 27.0));
     const auto plain = gs::classify_pose(kp);
     held = gs::classify_pose(kp, {}, held);
     changes_without += plain != last_without ? 1 : 0;
@@ -500,11 +500,11 @@ TEST_CASE("A recall is issued once its hold time has passed, not before", "[gest
     Rig rig;
     rig.hold(0.8, fig(kRecall));
     REQUIRE(rig.intents.size() == 1);
-    const af::Intent& i = rig.intents.front();
-    REQUIRE(i.kind == af::IntentKind::Recall);
+    const tc::Intent& i = rig.intents.front();
+    REQUIRE(i.kind == tc::IntentKind::Recall);
     REQUIRE(i.track_id == 1);
     REQUIRE(i.timestamp_s == Approx(0.7).margin(1e-9));
-    REQUIRE(i.validity == af::Validity::Fresh);
+    REQUIRE(i.validity == tc::Validity::Fresh);
     REQUIRE_FALSE(i.bearing_deg.has_value());
   }
 
@@ -528,7 +528,7 @@ TEST_CASE("A confirm from the owner needs the full hold", "[gesture][rules]")
   Rig rig;
   rig.hold(1.2, fig(kConfirm), 1);
   REQUIRE(rig.intents.size() == 1);
-  REQUIRE(rig.intents.front().kind == af::IntentKind::Confirm);
+  REQUIRE(rig.intents.front().kind == tc::IntentKind::Confirm);
   REQUIRE(rig.intents.front().timestamp_s == Approx(1.0).margin(1e-9));
 }
 
@@ -553,7 +553,7 @@ TEST_CASE("The same pose issues again only after release, and other than a recal
     rig.hold(0.5, fig(kIdle));
     rig.hold(1.5, fig(kRecall)); // held again from 1.5 s: due at 2.2 s, inside the 2 s refractory
     REQUIRE(rig.intents.size() == 2);
-    REQUIRE(rig.intents[1].kind == af::IntentKind::Recall);
+    REQUIRE(rig.intents[1].kind == tc::IntentKind::Recall);
     REQUIRE(rig.intents[1].timestamp_s == Approx(1.5 + 0.7).margin(1e-9));
   }
 
@@ -605,16 +605,16 @@ TEST_CASE("The same pose issues again only after release, and other than a recal
     rig.hold(1.5, fig(kConfirm), 1); // confirm at 1.0
     rig.hold(0.5, fig(kIdle), 1);
     rig.hold(5.0, fig(kConfirm), 1); // from 2.0 s; allowed from 1.0 + 4.0 = 5.0 s
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 2);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 2);
     REQUIRE(rig.intents[1].timestamp_s == Approx(5.0).margin(1e-9));
   }
 }
 
 TEST_CASE("A recall is released only by enough classifiable frames out of the pose", "[gesture][rules]")
 {
-  const af::Keypoints up = fig(kRecall);
-  const af::Keypoints down = fig(kIdle);
-  const af::Keypoints lost = with_confidence(up, {synthpose::LWrist, synthpose::RWrist}, 0.0f);
+  const tc::Keypoints up = fig(kRecall);
+  const tc::Keypoints down = fig(kIdle);
+  const tc::Keypoints lost = with_confidence(up, {synthpose::LWrist, synthpose::RWrist}, 0.0f);
 
   SECTION("flicker out of the pose shorter than the release, again and again, gives one recall")
   {
@@ -624,7 +624,7 @@ TEST_CASE("A recall is released only by enough classifiable frames out of the po
       rig.hold(0.8, up);
       rig.hold(0.2, down); // breaks the hold (longer than max_gap_s) but is not a release
     }
-    REQUIRE(rig.count(af::IntentKind::Recall) == 1);
+    REQUIRE(rig.count(tc::IntentKind::Recall) == 1);
   }
 
   SECTION("unclassifiable frames between holds do not count as a release")
@@ -635,7 +635,7 @@ TEST_CASE("A recall is released only by enough classifiable frames out of the po
       rig.hold(0.8, up);
       rig.hold(0.5, lost); // the wrists are not seen: nobody knows whether the arms came down
     }
-    REQUIRE(rig.count(af::IntentKind::Recall) == 1);
+    REQUIRE(rig.count(tc::IntentKind::Recall) == 1);
   }
 
   SECTION("each real release gives one recall per hold")
@@ -646,7 +646,7 @@ TEST_CASE("A recall is released only by enough classifiable frames out of the po
       rig.hold(0.8, up);
       rig.hold(0.4, down);
     }
-    REQUIRE(rig.count(af::IntentKind::Recall) == 4);
+    REQUIRE(rig.count(tc::IntentKind::Recall) == 4);
   }
 
   SECTION("the release time is a parameter")
@@ -659,7 +659,7 @@ TEST_CASE("A recall is released only by enough classifiable frames out of the po
       rig.hold(0.8, up);
       rig.hold(0.5, down);
     }
-    REQUIRE(rig.count(af::IntentKind::Recall) == 1);
+    REQUIRE(rig.count(tc::IntentKind::Recall) == 1);
   }
 }
 
@@ -676,7 +676,7 @@ TEST_CASE("A ten second recall hold with jitter and lost keypoints gives exactly
     int recalls = 0;
     for (const auto& s : samples)
     {
-      af::PerceptionOutput out;
+      tc::PerceptionOutput out;
       out.keypoints[1] = s.keypoints;
       machine.update(s.t_s, out);
       recalls += static_cast<int>(out.intents.size());
@@ -693,7 +693,7 @@ TEST_CASE("A recall is accepted from anyone who is tracked, an owner or not", "[
     Rig rig;
     rig.hold(1.0, People{{1, fig(kIdle)}, {2, fig(kRecall)}}, 1);
     REQUIRE(rig.intents.size() == 1);
-    REQUIRE(rig.intents.front().kind == af::IntentKind::Recall);
+    REQUIRE(rig.intents.front().kind == tc::IntentKind::Recall);
     REQUIRE(rig.intents.front().track_id == 2);
   }
 
@@ -708,23 +708,23 @@ TEST_CASE("A recall is accepted from anyone who is tracked, an owner or not", "[
   SECTION("an owner whose lock is stale or lost")
   {
     Rig rig;
-    rig.hold(1.0, People{{2, fig(kRecall)}}, 1, af::Validity::Stale);
+    rig.hold(1.0, People{{2, fig(kRecall)}}, 1, tc::Validity::Stale);
     REQUIRE(rig.intents.size() == 1);
   }
 
   SECTION("the owner while the lock is only predicted")
   {
     Rig rig;
-    rig.hold(1.0, People{{1, fig(kRecall)}}, 1, af::Validity::Predicted);
-    REQUIRE(rig.count(af::IntentKind::Recall) == 1);
+    rig.hold(1.0, People{{1, fig(kRecall)}}, 1, tc::Validity::Predicted);
+    REQUIRE(rig.count(tc::IntentKind::Recall) == 1);
     REQUIRE(rig.intents.front().track_id == 1);
   }
 
   SECTION("someone who is not the owner while the owner's lock is only predicted")
   {
     Rig rig;
-    rig.hold(1.0, People{{1, fig(kIdle)}, {2, fig(kRecall)}}, 1, af::Validity::Predicted);
-    REQUIRE(rig.count(af::IntentKind::Recall) == 1);
+    rig.hold(1.0, People{{1, fig(kIdle)}, {2, fig(kRecall)}}, 1, tc::Validity::Predicted);
+    REQUIRE(rig.count(tc::IntentKind::Recall) == 1);
     REQUIRE(rig.intents.front().track_id == 2);
   }
 }
@@ -734,14 +734,14 @@ TEST_CASE("A bystander who inherits the owner's track id while the lock is only 
 {
   Rig rig;
   rig.hold(1.2, People{{1, fig(kConfirm)}}, 1); // the owner, tag seen: confirm at 1.0
-  REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
+  REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
   // The tag is no longer seen and the tracker hands id 1 to someone else crossing the owner.
   // They point well inside confirm_timeout_s and past the refractory.
   Body bystander;
   bystander.cx = 430.0;
   bystander.sw = 65.0;
-  rig.hold(3.5, People{{1, fig(kPointLeft, bystander)}}, 1, af::Validity::Predicted);
-  REQUIRE(rig.count(af::IntentKind::PointLeft) == 0);
+  rig.hold(3.5, People{{1, fig(kPointLeft, bystander)}}, 1, tc::Validity::Predicted);
+  REQUIRE(rig.count(tc::IntentKind::PointLeft) == 0);
 }
 
 TEST_CASE("Confirm and point need the owner's tag seen on the track, with a short grace for a dropout",
@@ -751,9 +751,9 @@ TEST_CASE("Confirm and point need the owner's tag seen on the track, with a shor
   {
     Rig rig;
     rig.hold(0.5, People{{1, fig(kConfirm)}}, 1);
-    rig.hold(0.2, People{{1, fig(kConfirm)}}, 1, af::Validity::Predicted);
+    rig.hold(0.2, People{{1, fig(kConfirm)}}, 1, tc::Validity::Predicted);
     rig.hold(0.5, People{{1, fig(kConfirm)}}, 1);
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
     REQUIRE(rig.intents.front().timestamp_s == Approx(1.0).margin(1e-9));
   }
 
@@ -761,11 +761,11 @@ TEST_CASE("Confirm and point need the owner's tag seen on the track, with a shor
   {
     Rig rig;
     rig.hold(0.5, People{{1, fig(kConfirm)}}, 1);                          // last seen at 0.467
-    rig.hold(0.4, People{{1, fig(kConfirm)}}, 1, af::Validity::Predicted); // grace out at 0.8
+    rig.hold(0.4, People{{1, fig(kConfirm)}}, 1, tc::Validity::Predicted); // grace out at 0.8
     rig.hold(0.6, People{{1, fig(kConfirm)}}, 1);                          // seen again from 0.9
     REQUIRE(rig.intents.empty()); // the hold that began at 0 would have issued at 1.0
     rig.hold(0.6, People{{1, fig(kConfirm)}}, 1);
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
     REQUIRE(rig.intents.front().timestamp_s == Approx(0.9 + 1.0).margin(1e-9));
   }
 
@@ -775,7 +775,7 @@ TEST_CASE("Confirm and point need the owner's tag seen on the track, with a shor
     p.owner_fresh_grace_s = 0.0;
     Rig rig(p);
     rig.hold(0.5, People{{1, fig(kConfirm)}}, 1);
-    rig.hold(1.0 / 30.0, People{{1, fig(kConfirm)}}, 1, af::Validity::Predicted);
+    rig.hold(1.0 / 30.0, People{{1, fig(kConfirm)}}, 1, tc::Validity::Predicted);
     rig.hold(0.6, People{{1, fig(kConfirm)}}, 1);
     REQUIRE(rig.intents.empty());
   }
@@ -785,8 +785,8 @@ TEST_CASE("Confirm and point need the owner's tag seen on the track, with a shor
     Rig rig;
     rig.hold(1.2, People{{1, fig(kConfirm)}}, 1);
     rig.hold(0.2, People{{1, fig(kPointLeft)}}, 1);
-    rig.hold(3.0, People{{1, fig(kPointLeft)}}, 1, af::Validity::Predicted);
-    REQUIRE(rig.count(af::IntentKind::PointLeft) == 0);
+    rig.hold(3.0, People{{1, fig(kPointLeft)}}, 1, tc::Validity::Predicted);
+    REQUIRE(rig.count(tc::IntentKind::PointLeft) == 0);
   }
 }
 
@@ -800,39 +800,39 @@ TEST_CASE("A confirm waiting for its point is cleared when the owner lock moves,
     rig.hold(1.2, People{{1, fig(kConfirm)}, {2, fig(kIdle)}}, 1);
     in_between(rig);
     rig.hold(3.0, People{{1, fig(kPointLeft)}, {2, fig(kIdle)}}, 1);
-    return rig.count(af::IntentKind::PointLeft);
+    return rig.count(tc::IntentKind::PointLeft);
   };
   const People both_idle{{1, fig(kIdle)}, {2, fig(kIdle)}};
 
   // Nothing in between, or a dropout inside the grace: the point goes through
   REQUIRE(run([](Rig&) {}) == 1);
-  REQUIRE(run([&](Rig& rig) { rig.hold(0.2, both_idle, 1, af::Validity::Predicted); }) == 1);
+  REQUIRE(run([&](Rig& rig) { rig.hold(0.2, both_idle, 1, tc::Validity::Predicted); }) == 1);
 
   // One frame with the lock on someone else
   REQUIRE(run([&](Rig& rig) { rig.frame(both_idle, 2); }) == 0);
   // One frame with no lock at all
-  REQUIRE(run([&](Rig& rig) { rig.frame(both_idle, std::nullopt, af::Validity::Unavailable); }) == 0);
+  REQUIRE(run([&](Rig& rig) { rig.frame(both_idle, std::nullopt, tc::Validity::Unavailable); }) == 0);
   // Not seen for longer than the grace, even though the same id is the owner again afterwards
-  REQUIRE(run([&](Rig& rig) { rig.hold(0.5, both_idle, 1, af::Validity::Predicted); }) == 0);
+  REQUIRE(run([&](Rig& rig) { rig.hold(0.5, both_idle, 1, tc::Validity::Predicted); }) == 0);
 }
 
 TEST_CASE("With require_owner off a predicted or missing lock does not matter", "[gesture][rules][owner]")
 {
   Rig rig(no_owner_needed());
-  rig.hold(1.2, People{{1, fig(kConfirm)}}, 1, af::Validity::Predicted);
+  rig.hold(1.2, People{{1, fig(kConfirm)}}, 1, tc::Validity::Predicted);
   rig.hold(0.5, People{{1, fig(kIdle)}}, 2);
-  rig.hold(3.0, People{{1, fig(kPointLeft)}}, std::nullopt, af::Validity::Unavailable);
-  REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
-  REQUIRE(rig.count(af::IntentKind::PointLeft) == 1);
+  rig.hold(3.0, People{{1, fig(kPointLeft)}}, std::nullopt, tc::Validity::Unavailable);
+  REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
+  REQUIRE(rig.count(tc::IntentKind::PointLeft) == 1);
 }
 
 TEST_CASE("A recall is not held up by the refractory of the person's confirm", "[gesture][rules]")
 {
   Rig rig;
   rig.hold(1.2, fig(kConfirm), 1); // confirm at 1.0, quiet until 3.0
-  REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
+  REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
   rig.hold(1.0, fig(kRecall), 1); // recall held from 1.2 s: due at 1.9 s
-  REQUIRE(rig.count(af::IntentKind::Recall) == 1);
+  REQUIRE(rig.count(tc::IntentKind::Recall) == 1);
   REQUIRE(rig.intents.back().timestamp_s == Approx(1.9).margin(1e-9));
 }
 
@@ -855,14 +855,14 @@ TEST_CASE("A confirm from someone who is not the owner is refused", "[gesture][r
   SECTION("the owner lock is stale")
   {
     Rig rig;
-    rig.hold(4.0, People{{1, fig(kConfirm)}}, 1, af::Validity::Stale);
+    rig.hold(4.0, People{{1, fig(kConfirm)}}, 1, tc::Validity::Stale);
     REQUIRE(rig.intents.empty());
   }
 
   SECTION("a lock that is only predicted (the tag is not seen on the track) is refused")
   {
     Rig rig;
-    rig.hold(4.0, People{{1, fig(kConfirm)}}, 1, af::Validity::Predicted);
+    rig.hold(4.0, People{{1, fig(kConfirm)}}, 1, tc::Validity::Predicted);
     REQUIRE(rig.intents.empty());
   }
 
@@ -870,7 +870,7 @@ TEST_CASE("A confirm from someone who is not the owner is refused", "[gesture][r
   {
     Rig rig(no_owner_needed());
     rig.hold(1.5, People{{4, fig(kConfirm)}});
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
   }
 }
 
@@ -889,11 +889,11 @@ TEST_CASE("A point is accepted only from the owner after that person's own confi
     rig.hold(1.2, fig(kConfirm), 1); // confirm at 1.0
     rig.hold(3.0, fig(kPointLeft), 1);
     REQUIRE(rig.intents.size() == 2);
-    const af::Intent& point = rig.intents[1];
-    REQUIRE(point.kind == af::IntentKind::PointLeft);
+    const tc::Intent& point = rig.intents[1];
+    REQUIRE(point.kind == tc::IntentKind::PointLeft);
     REQUIRE(point.track_id == 1);
     REQUIRE(point.timestamp_s == Approx(3.0).margin(1e-9)); // 1.0 + refractory 2.0
-    REQUIRE(point.validity == af::Validity::Fresh);
+    REQUIRE(point.validity == tc::Validity::Fresh);
     REQUIRE(point.bearing_deg.has_value());
     REQUIRE(*point.bearing_deg == Approx(0.0).margin(10.0));
   }
@@ -904,7 +904,7 @@ TEST_CASE("A point is accepted only from the owner after that person's own confi
     rig.hold(1.2, fig(kConfirm), 1);
     rig.hold(3.0, fig(kPointRight), 1);
     REQUIRE(rig.intents.size() == 2);
-    REQUIRE(rig.intents[1].kind == af::IntentKind::PointRight);
+    REQUIRE(rig.intents[1].kind == tc::IntentKind::PointRight);
     REQUIRE(std::fabs(*rig.intents[1].bearing_deg) == Approx(180.0).margin(10.0));
   }
 
@@ -915,7 +915,7 @@ TEST_CASE("A point is accepted only from the owner after that person's own confi
     rig.hold(3.0, fig(kPointLeft), 1); // issued
     rig.hold(3.0, fig(kIdle), 1);
     rig.hold(4.0, fig(kPointLeft), 1); // no confirm left
-    REQUIRE(rig.count(af::IntentKind::PointLeft) == 1);
+    REQUIRE(rig.count(tc::IntentKind::PointLeft) == 1);
   }
 
   SECTION("a point from someone who is not the owner is refused even after the owner's confirm")
@@ -923,8 +923,8 @@ TEST_CASE("A point is accepted only from the owner after that person's own confi
     Rig rig;
     rig.hold(1.2, People{{1, fig(kConfirm)}, {2, fig(kIdle)}}, 1);
     rig.hold(4.0, People{{1, fig(kIdle)}, {2, fig(kPointLeft)}}, 1);
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
-    REQUIRE(rig.count(af::IntentKind::PointLeft) == 0);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
+    REQUIRE(rig.count(tc::IntentKind::PointLeft) == 0);
   }
 
   SECTION("with require_owner off a point still needs the same person's confirm")
@@ -932,10 +932,10 @@ TEST_CASE("A point is accepted only from the owner after that person's own confi
     Rig rig(no_owner_needed());
     rig.hold(1.2, People{{1, fig(kConfirm)}, {2, fig(kIdle)}});
     rig.hold(1.5, People{{1, fig(kIdle)}, {2, fig(kPointLeft)}}); // held past its hold time
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
-    REQUIRE(rig.count(af::IntentKind::PointLeft) == 0);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
+    REQUIRE(rig.count(tc::IntentKind::PointLeft) == 0);
     rig.hold(4.0, People{{1, fig(kPointRight)}, {2, fig(kIdle)}}); // the person who did confirm
-    REQUIRE(rig.count(af::IntentKind::PointRight) == 1);
+    REQUIRE(rig.count(tc::IntentKind::PointRight) == 1);
   }
 }
 
@@ -947,8 +947,8 @@ TEST_CASE("A point after the confirm has timed out is refused", "[gesture][rules
     rig.hold(1.2, fig(kConfirm), 1);
     rig.hold(6.0, fig(kIdle), 1);
     rig.hold(3.0, fig(kPointLeft), 1);
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
-    REQUIRE(rig.count(af::IntentKind::PointLeft) == 0);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
+    REQUIRE(rig.count(tc::IntentKind::PointLeft) == 0);
   }
 
   SECTION("the timeout is a parameter: the same point is on time at 2.5 s and late at 1.5 s")
@@ -962,7 +962,7 @@ TEST_CASE("A point after the confirm has timed out is refused", "[gesture][rules
       Rig rig(p);
       rig.hold(1.2, fig(kConfirm), 1);
       rig.hold(3.5, fig(kPointLeft), 1);
-      return rig.count(af::IntentKind::PointLeft);
+      return rig.count(tc::IntentKind::PointLeft);
     };
     REQUIRE(run(2.5) == 1);
     REQUIRE(run(1.5) == 0);
@@ -985,22 +985,22 @@ TEST_CASE("A recall takes precedence over a gesture that would issue on the same
       rig.frame(People{{1, fig(kConfirm)}, {2, fig(kRecall)}}, 1);
     }
     REQUIRE(rig.intents.size() == 1);
-    REQUIRE(rig.intents.front().kind == af::IntentKind::Recall);
+    REQUIRE(rig.intents.front().kind == tc::IntentKind::Recall);
     REQUIRE(rig.intents.front().track_id == 2);
     REQUIRE(rig.intents.front().timestamp_s == Approx(1.0).margin(1e-9));
 
     // The confirm was not just delayed by a frame: its hold starts over
     rig.hold(0.9, People{{1, fig(kConfirm)}, {2, fig(kRecall)}}, 1);
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 0);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 0);
     rig.hold(0.3, People{{1, fig(kConfirm)}, {2, fig(kRecall)}}, 1);
-    REQUIRE(rig.count(af::IntentKind::Confirm) == 1);
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
   }
 
   SECTION("two people recall on the same frame: both are issued")
   {
     Rig rig;
     rig.hold(1.0, People{{1, fig(kRecall)}, {2, fig(kRecall)}});
-    REQUIRE(rig.count(af::IntentKind::Recall) == 2);
+    REQUIRE(rig.count(tc::IntentKind::Recall) == 2);
   }
 }
 
@@ -1019,7 +1019,7 @@ TEST_CASE("A recall clears a confirm that is waiting for its point", "[gesture][
       rig.hold(1.2, People{{1, fig(kIdle)}, {2, fig(kIdle)}}, 1);
     }
     rig.hold(3.0, People{{1, fig(kPointLeft)}, {2, fig(kIdle)}}, 1);
-    return std::make_pair(rig.count(af::IntentKind::Recall), rig.count(af::IntentKind::PointLeft));
+    return std::make_pair(rig.count(tc::IntentKind::Recall), rig.count(tc::IntentKind::PointLeft));
   };
   // Without the recall the point goes through, which is what makes the other half mean something
   REQUIRE(run(false) == std::make_pair(size_t{0}, size_t{1}));
@@ -1028,8 +1028,8 @@ TEST_CASE("A recall clears a confirm that is waiting for its point", "[gesture][
 
 TEST_CASE("A short gap of unclassifiable frames does not break a hold", "[gesture][rules]")
 {
-  const af::Keypoints up = fig(kRecall);
-  const af::Keypoints down = fig(kIdle);
+  const tc::Keypoints up = fig(kRecall);
+  const tc::Keypoints down = fig(kIdle);
 
   SECTION("three lost frames (0.13 s from the last good frame to the next)")
   {
@@ -1064,7 +1064,7 @@ TEST_CASE("A short gap of unclassifiable frames does not break a hold", "[gestur
   SECTION("frames with low-confidence wrists are such a gap")
   {
     Rig rig;
-    const af::Keypoints lost = with_confidence(up, {synthpose::LWrist}, 0.0f);
+    const tc::Keypoints lost = with_confidence(up, {synthpose::LWrist}, 0.0f);
     rig.hold(10.0 / 30.0, up);
     rig.hold(3.0 / 30.0, lost);
     rig.hold(1.0, up);
@@ -1075,7 +1075,7 @@ TEST_CASE("A short gap of unclassifiable frames does not break a hold", "[gestur
 
 TEST_CASE("Time that goes backwards or stops resets every hold and issues nothing", "[gesture][rules]")
 {
-  const af::Keypoints up = fig(kRecall);
+  const tc::Keypoints up = fig(kRecall);
 
   SECTION("backwards")
   {
@@ -1128,7 +1128,7 @@ TEST_CASE("Time that goes backwards or stops resets every hold and issues nothin
     {
       rig.at(-48.0 + static_cast<double>(i) / 30.0, People{{1, fig(kPointLeft)}}, 1);
     }
-    REQUIRE(rig.count(af::IntentKind::PointLeft) == 0);
+    REQUIRE(rig.count(tc::IntentKind::PointLeft) == 0);
   }
 }
 
@@ -1163,7 +1163,7 @@ TEST_CASE("The state of a track that disappears is dropped after a second", "[ge
       rig.hold(1.2, People{{1, fig(kConfirm)}}, 1);
       rig.hold(absent_s, People{}, 1);
       rig.hold(3.5, People{{1, fig(kPointLeft)}}, 1);
-      return rig.count(af::IntentKind::PointLeft);
+      return rig.count(tc::IntentKind::PointLeft);
     };
     REQUIRE(run(0.5) == 1);
     REQUIRE(run(1.5) == 0);
@@ -1191,8 +1191,8 @@ TEST_CASE("The state of a track that disappears is dropped after a second", "[ge
 
 TEST_CASE("Keypoints that are not Fresh never start or keep a hold", "[gesture][rules]")
 {
-  af::Keypoints predicted = fig(kRecall);
-  predicted.validity = af::Validity::Predicted;
+  tc::Keypoints predicted = fig(kRecall);
+  predicted.validity = tc::Validity::Predicted;
 
   SECTION("all through")
   {
@@ -1225,8 +1225,8 @@ TEST_CASE("The intent's confidence is the mean arm keypoint confidence over the 
   const std::initializer_list<size_t> arm = {synthpose::LShoulder, synthpose::RShoulder, synthpose::LElbow,
                                              synthpose::RElbow,    synthpose::LWrist,    synthpose::RWrist};
   Rig rig;
-  const af::Keypoints high = with_confidence(fig(kRecall), arm, 1.0f);
-  const af::Keypoints low = with_confidence(fig(kRecall), arm, 0.6f);
+  const tc::Keypoints high = with_confidence(fig(kRecall), arm, 1.0f);
+  const tc::Keypoints low = with_confidence(fig(kRecall), arm, 0.6f);
   for (int i = 0; i < 30; ++i)
   {
     rig.frame(People{{1, i % 2 == 0 ? high : low}});
@@ -1261,7 +1261,7 @@ TEST_CASE("reset forgets every hold, refractory and waiting confirm", "[gesture]
   waiting.hold(1.2, fig(kConfirm), 1);
   waiting.machine.reset();
   waiting.hold(4.0, fig(kPointLeft), 1);
-  REQUIRE(waiting.count(af::IntentKind::PointLeft) == 0);
+  REQUIRE(waiting.count(tc::IntentKind::PointLeft) == 0);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1270,34 +1270,34 @@ TEST_CASE("reset forgets every hold, refractory and waiting confirm", "[gesture]
 
 TEST_CASE("The gesture_arm module reads keypoints and the owner from earlier modules", "[gesture][module]")
 {
-  af::ModuleConfig config;
+  tc::ModuleConfig config;
   config.name = "arms";
   config.type = "gesture_arm";
-  auto module = af::make_gesture_arm_module(config);
+  auto module = tc::make_gesture_arm_module(config);
   REQUIRE(std::string(module->name()) == "gesture_arm");
 
-  std::vector<af::Intent> intents;
+  std::vector<tc::Intent> intents;
   for (int i = 0; i < 40; ++i)
   {
-    af::Frame frame;
+    tc::Frame frame;
     frame.seq = static_cast<uint64_t>(i);
     frame.timestamp_s = static_cast<double>(i) / 30.0;
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     out.keypoints[5] = fig(kConfirm);
     out.owner_id = 5;
-    out.owner_validity = af::Validity::Fresh;
+    out.owner_validity = tc::Validity::Fresh;
     module->update(frame, {}, out);
     intents.insert(intents.end(), out.intents.begin(), out.intents.end());
   }
   REQUIRE(intents.size() == 1);
-  REQUIRE(intents.front().kind == af::IntentKind::Confirm);
+  REQUIRE(intents.front().kind == tc::IntentKind::Confirm);
   REQUIRE(intents.front().track_id == 5);
 
   module->reset();
   // after a reset the clock may start over
-  af::Frame frame;
+  tc::Frame frame;
   frame.timestamp_s = 0.0;
-  af::PerceptionOutput out;
+  tc::PerceptionOutput out;
   out.keypoints[5] = fig(kConfirm);
   out.owner_id = 5;
   module->update(frame, {}, out);
@@ -1414,16 +1414,16 @@ TEST_CASE("gesture_arm takes its parameters from the config and refuses unusable
 
 TEST_CASE("gesture_arm beside a controller is still refused", "[gesture][module][safety]")
 {
-  const auto c = af::parse_config("pipeline:\n  input:\n    type: webcam\n"
+  const auto c = tc::parse_config("pipeline:\n  input:\n    type: webcam\n"
                                   "  modules:\n    - type: pid_velocity\n      params:\n"
                                   "        desired_offset_m: [-3, 0, 0]\n        kp: [1, 1, 1]\n"
                                   "        max_speed_mps: 2.0\n"
                                   "  perception:\n    - type: gesture_arm\n      name: arms\n",
                                   "test");
-  REQUIRE_THROWS_WITH(af::Perception(c, true), ContainsSubstring("produces intents"));
+  REQUIRE_THROWS_WITH(tc::Perception(c, true), ContainsSubstring("produces intents"));
   // Without a controller that check passes; the order check then refuses gestures that have
   // no keypoint source
-  REQUIRE_THROWS_WITH(af::Perception(c, false), ContainsSubstring("needs keypoints"));
+  REQUIRE_THROWS_WITH(tc::Perception(c, false), ContainsSubstring("needs keypoints"));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1437,17 +1437,17 @@ TEST_CASE("gesture_arm beside a controller is still refused", "[gesture][module]
 namespace
 {
 
-std::vector<af::Intent> run_samples(const std::vector<synthpose::Sample>& samples,
+std::vector<tc::Intent> run_samples(const std::vector<synthpose::Sample>& samples,
                                     const gs::GestureParams& params, std::optional<int> owner, int id = 1)
 {
   gs::GestureStateMachine machine(params);
-  std::vector<af::Intent> all;
+  std::vector<tc::Intent> all;
   for (const auto& s : samples)
   {
-    af::PerceptionOutput out;
+    tc::PerceptionOutput out;
     out.keypoints[id] = s.keypoints;
     out.owner_id = owner;
-    out.owner_validity = owner ? af::Validity::Fresh : af::Validity::Unavailable;
+    out.owner_validity = owner ? tc::Validity::Fresh : tc::Validity::Unavailable;
     machine.update(s.t_s, out);
     all.insert(all.end(), out.intents.begin(), out.intents.end());
   }
@@ -1511,7 +1511,7 @@ TEST_CASE("Two hundred recall performances with jitter and lost keypoints: none 
     int recalls = 0;
     for (const auto& intent : intents)
     {
-      if (intent.kind == af::IntentKind::Recall)
+      if (intent.kind == tc::IntentKind::Recall)
       {
         ++recalls;
         if (recalls == 1)
@@ -1571,8 +1571,8 @@ DistractorResult run_distractors(int sessions, double seconds_each, const gs::Ge
     {
       const std::string activity =
           synthpose::name(tl.segments[synthpose::segment_at(tl, intent.timestamp_s)].perf.activity);
-      ++result.intents_by_activity[activity][af::to_string(intent.kind)];
-      ++result.intents_by_kind[af::to_string(intent.kind)];
+      ++result.intents_by_activity[activity][tc::to_string(intent.kind)];
+      ++result.intents_by_kind[tc::to_string(intent.kind)];
     }
   }
   return result;
@@ -1674,17 +1674,17 @@ struct GestureCase
 {
   Activity activity;
   const char* label;
-  af::IntentKind kind;
+  tc::IntentKind kind;
 };
 
-const GestureCase kGestureCases[] = {{Activity::Recall, "recall", af::IntentKind::Recall},
-                                     {Activity::Confirm, "confirm", af::IntentKind::Confirm},
-                                     {Activity::PointLeft, "point left", af::IntentKind::PointLeft},
-                                     {Activity::PointRight, "point right", af::IntentKind::PointRight}};
+const GestureCase kGestureCases[] = {{Activity::Recall, "recall", tc::IntentKind::Recall},
+                                     {Activity::Confirm, "confirm", tc::IntentKind::Confirm},
+                                     {Activity::PointLeft, "point left", tc::IntentKind::PointLeft},
+                                     {Activity::PointRight, "point right", tc::IntentKind::PointRight}};
 
-bool is_point(af::IntentKind kind)
+bool is_point(tc::IntentKind kind)
 {
-  return kind == af::IntentKind::PointLeft || kind == af::IntentKind::PointRight;
+  return kind == tc::IntentKind::PointLeft || kind == tc::IntentKind::PointRight;
 }
 
 // One performance of a gesture held for `hold_s`, after an owner's confirm held for
@@ -1707,7 +1707,7 @@ std::optional<double> perform(const GestureCase& c, uint64_t seed, double hold_s
   const auto samples = synthpose::render(tl, body, Noise{}, rng);
   const auto intents = run_samples(samples, params, 1);
   const auto it = std::find_if(intents.begin(), intents.end(),
-                               [&c](const af::Intent& intent) { return intent.kind == c.kind; });
+                               [&c](const tc::Intent& intent) { return intent.kind == c.kind; });
   if (it == intents.end())
   {
     return std::nullopt;
@@ -1741,7 +1741,7 @@ TEST_CASE("The latency of each gesture from the pose being reached to its intent
     report << "[measure] latency " << c.label << (is_point(c.kind) ? " (after a confirm)" : "") << ": missed "
            << missed << " of " << kPerformances << "; " << describe(latency);
     WARN(report.str());
-    if (c.kind == af::IntentKind::Recall)
+    if (c.kind == tc::IntentKind::Recall)
     {
       REQUIRE(missed == 0);
     }

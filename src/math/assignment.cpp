@@ -1,11 +1,11 @@
-#include "aeroforge/assignment.hpp"
+#include "tiercel/assignment.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 
 namespace
@@ -159,4 +159,4 @@ std::vector<int> solve_assignment(const std::vector<std::vector<double>>& cost, 
   return result;
 }
 
-} // namespace af
+} // namespace tc

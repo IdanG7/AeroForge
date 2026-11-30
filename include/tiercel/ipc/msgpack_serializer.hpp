@@ -1,22 +1,22 @@
-// Copyright (c) 2025 AeroForge
+// Copyright (c) 2025 Tiercel
 // SPDX-License-Identifier: MIT
 
 #pragma once
 
-#include "aeroforge/core.hpp"
+#include "tiercel/core.hpp"
 
 #include <msgpack.hpp>
 #include <optional>
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 namespace ipc
 {
 
 /**
- * @brief MessagePack serialization helpers for AeroForge<->Norfair protocol.
+ * @brief MessagePack serialization helpers for Tiercel<->Norfair protocol.
  */
 class MessagePackSerializer
 {
@@ -51,4 +51,4 @@ private:
 };
 
 } // namespace ipc
-} // namespace af
+} // namespace tc

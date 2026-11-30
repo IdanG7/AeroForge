@@ -1,7 +1,7 @@
-// Copyright (c) 2025 AeroForge
+// Copyright (c) 2025 Tiercel
 // SPDX-License-Identifier: MIT
 
-#include "aeroforge/ipc/socket_client.hpp"
+#include "tiercel/ipc/socket_client.hpp"
 
 #include <spdlog/spdlog.h>
 
@@ -11,7 +11,7 @@
 // Windows, so there is nothing to connect to. connect() fails and callers stay in their
 // fallback path. See docs/TECHNICAL_DEBT.md (loopback TCP transport).
 
-namespace af
+namespace tc
 {
 namespace ipc
 {
@@ -55,7 +55,7 @@ bool SocketClient::recv_exact(uint8_t*, size_t)
 }
 
 } // namespace ipc
-} // namespace af
+} // namespace tc
 
 #else
 
@@ -67,7 +67,7 @@ bool SocketClient::recv_exact(uint8_t*, size_t)
 #include <sys/un.h>
 #include <unistd.h>
 
-namespace af
+namespace tc
 {
 namespace ipc
 {
@@ -312,6 +312,6 @@ bool SocketClient::recv_exact(uint8_t* buffer, size_t n)
 }
 
 } // namespace ipc
-} // namespace af
+} // namespace tc
 
 #endif // _WIN32

@@ -1,10 +1,10 @@
 # PyTracking Integration Quick Start
 
-This guide will help you get started with the new PyTracking integration in AeroForge.
+This guide will help you get started with the new PyTracking integration in Tiercel.
 
 ## What Changed?
 
-AeroForge now uses [pytracking](https://github.com/visionml/pytracking) - a state-of-the-art visual object tracking library - instead of the previous C++ tracking implementation.
+Tiercel now uses [pytracking](https://github.com/visionml/pytracking) - a state-of-the-art visual object tracking library - instead of the previous C++ tracking implementation.
 
 ### Benefits
 
@@ -59,7 +59,7 @@ cd ..
 ./vcpkg/vcpkg install nlohmann-json
 ```
 
-### Step 3: Build AeroForge
+### Step 3: Build Tiercel
 
 ```bash
 # Configure CMake
@@ -73,7 +73,7 @@ cmake --build build/linux-rel --config Release -j
 
 ```bash
 # Run the tracking application
-./build/linux-rel/apps/track/aeroforge-track --config configs/track_default.yaml
+./build/linux-rel/apps/track/tiercel-track --config configs/track_default.yaml
 ```
 
 ## Usage
@@ -82,7 +82,7 @@ cmake --build build/linux-rel --config Release -j
 
 1. **Start the application**
    ```bash
-   ./build/linux-rel/apps/track/aeroforge-track --config configs/track_default.yaml
+   ./build/linux-rel/apps/track/tiercel-track --config configs/track_default.yaml
    ```
 
 2. **Select target**
@@ -97,7 +97,7 @@ cmake --build build/linux-rel --config Release -j
 
 ### Changing Tracker
 
-You can change the tracker algorithm by editing `apps/track/aeroforge-track.cpp:960`:
+You can change the tracker algorithm by editing `apps/track/tiercel-track.cpp:960`:
 
 ```cpp
 std::string tracker_name = "dimp";  // Change this line
@@ -112,7 +112,7 @@ Available trackers:
 
 Then rebuild:
 ```bash
-cmake --build build/linux-rel --target aeroforge-track -j
+cmake --build build/linux-rel --target tiercel-track -j
 ```
 
 ## Performance
@@ -171,7 +171,7 @@ The integration uses a subprocess architecture:
 
 ```
 ┌─────────────────────────────────────┐
-│    aeroforge-track (C++)            │
+│    tiercel-track (C++)            │
 │  ┌──────────────────────────────┐   │
 │  │  PyTrackingDetector          │   │
 │  │  - Launches Python process   │   │

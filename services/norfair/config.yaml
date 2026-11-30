@@ -1,5 +1,5 @@
 socket:
-  path: "/tmp/aeroforge_norfair.sock"
+  path: "/tmp/tiercel_norfair.sock"
   permissions: 0o600  # Owner read/write only
 
 tracker:

@@ -1,6 +1,6 @@
-#include "aeroforge/ui.hpp"
+#include "tiercel/ui.hpp"
 
-#ifdef AEROFORGE_WITH_IMGUI
+#ifdef TIERCEL_WITH_IMGUI
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -10,7 +10,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 
 struct HUD::Impl
@@ -284,6 +284,6 @@ bool HUD::is_key_down(int key) const
   return is_key_pressed(key);
 }
 
-} // namespace af
+} // namespace tc
 
-#endif // AEROFORGE_WITH_IMGUI
+#endif // TIERCEL_WITH_IMGUI

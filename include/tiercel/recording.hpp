@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 inline constexpr int kRecordingFormat = 1;
@@ -38,7 +38,7 @@ inline constexpr int kRecordingFormat = 1;
 struct RecordingMeta
 {
   int format{kRecordingFormat};
-  std::string aeroforge_version;
+  std::string tiercel_version;
   std::string source; // IFrameSource::describe() of the original source
   int width{0};
   int height{0};
@@ -124,4 +124,4 @@ bool is_recording_dir(const std::string& path);
 // line cut short by a crash is ignored.
 Recording load_recording(const std::string& dir);
 
-} // namespace af
+} // namespace tc

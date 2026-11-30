@@ -1,4 +1,4 @@
-// AeroForge-Track: webcam / recorded-video tracking with a simulated follow controller.
+// Tiercel-Track: webcam / recorded-video tracking with a simulated follow controller.
 //
 // Two front ends share one engine:
 //   GUI      (default)    - ImGui window, click-and-drag target selection
@@ -6,19 +6,19 @@
 //
 // Velocity commands only ever reach the built-in simulator (see SafetyGate).
 
-#include "aeroforge/config.hpp"
-#include "aeroforge/core.hpp"
-#include "aeroforge/dji_iface.hpp"
-#include "aeroforge/evaluation.hpp"
-#include "aeroforge/io.hpp"
-#include "aeroforge/math.hpp"
-#include "aeroforge/perception.hpp"
-#include "aeroforge/pipeline.hpp"
-#include "aeroforge/recording.hpp"
-#include "aeroforge/safety.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/core.hpp"
+#include "tiercel/dji_iface.hpp"
+#include "tiercel/evaluation.hpp"
+#include "tiercel/io.hpp"
+#include "tiercel/math.hpp"
+#include "tiercel/perception.hpp"
+#include "tiercel/pipeline.hpp"
+#include "tiercel/recording.hpp"
+#include "tiercel/safety.hpp"
 
-#ifdef AEROFORGE_WITH_IMGUI
-#include "aeroforge/ui.hpp"
+#ifdef TIERCEL_WITH_IMGUI
+#include "tiercel/ui.hpp"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -78,7 +78,7 @@ struct Options
 
 void print_usage(const char* prog)
 {
-  std::printf("AeroForge-Track %s\n"
+  std::printf("Tiercel-Track %s\n"
               "Usage: %s --config <file.yml> [options]\n"
               "\n"
               "  --config <path>     pipeline configuration (required)\n"
@@ -109,7 +109,7 @@ void print_usage(const char* prog)
               "  --max-frames <n>    stop after n frames\n"
               "  --report <path>     headless: also write the JSON report to this file\n"
               "  --help              show this text\n",
-              AEROFORGE_VERSION, prog);
+              TIERCEL_VERSION, prog);
 }
 
 std::optional<cv::Rect> parse_roi(const std::string& text)
@@ -184,7 +184,7 @@ std::string check_gate(const Gate& gate, const std::map<std::string, double>& me
 
 // Config module types that track several people at once. Single-target scoring (--eval)
 // follows `tracked.front()`, which with these would be an arbitrary person.
-const char* multi_person_tracker(const af::PipelineConfig& config)
+const char* multi_person_tracker(const tc::PipelineConfig& config)
 {
   for (const auto& module : config.modules)
   {
@@ -395,11 +395,11 @@ struct Counters
 
 struct Tick
 {
-  af::Frame frame;
-  af::Telemetry telemetry;
-  af::PipelineOutput out;
-  af::PerceptionOutput perception;
-  af::SafetyGate::Result gate;
+  tc::Frame frame;
+  tc::Telemetry telemetry;
+  tc::PipelineOutput out;
+  tc::PerceptionOutput perception;
+  tc::SafetyGate::Result gate;
   std::optional<Eigen::Vector3d> cmd_ned;
   double frame_age_ms{0.0};
 };
@@ -407,9 +407,9 @@ struct Tick
 class Engine
 {
 public:
-  explicit Engine(const af::PipelineConfig& config)
+  explicit Engine(const tc::PipelineConfig& config)
       : pipeline_(config), perception_(config, pipeline_.has_controller()),
-        source_(af::make_frame_source(config.input)), drone_(af::make_mock_drone()), gate_(config.safety),
+        source_(tc::make_frame_source(config.input)), drone_(tc::make_mock_drone()), gate_(config.safety),
         fallback_fps_(config.input.fps > 0 ? static_cast<double>(config.input.fps) : 30.0)
   {
   }
@@ -441,9 +441,9 @@ public:
   // Reads and processes one frame. Returns false when no frame was available.
   bool tick(Tick& t, bool enable_key_down, bool estop_key_down, const std::optional<cv::Rect>& select_roi)
   {
-    const af::SafetyGate::State before = gate_.state();
+    const tc::SafetyGate::State before = gate_.state();
     gate_.update(enable_key_down, estop_key_down);
-    if (gate_.state() != af::SafetyGate::State::Enabled && before == af::SafetyGate::State::Enabled)
+    if (gate_.state() != tc::SafetyGate::State::Enabled && before == tc::SafetyGate::State::Enabled)
     {
       drone_->hold(); // control was just withdrawn: brake now, don't wait for the watchdog
     }
@@ -465,7 +465,7 @@ public:
 
     if (select_roi)
     {
-      recorder_.event(af::RecordedEvent::Type::Select, *select_roi);
+      recorder_.event(tc::RecordedEvent::Type::Select, *select_roi);
       if (!pipeline_.select_target(*select_roi, t.frame))
       {
         spdlog::warn("Target selection {}x{} at ({}, {}) was rejected", select_roi->width, select_roi->height,
@@ -473,7 +473,7 @@ public:
       }
     }
 
-    const bool control_enabled = gate_.state() == af::SafetyGate::State::Enabled;
+    const bool control_enabled = gate_.state() == tc::SafetyGate::State::Enabled;
     t.out = pipeline_.step(t.frame, t.telemetry, control_enabled);
 
     // Perception sees the tracks and adds to them; nothing it produces goes back into the
@@ -499,7 +499,7 @@ public:
     t.cmd_ned.reset();
     if (t.gate.cmd)
     {
-      t.cmd_ned = af::body_to_ned(*t.gate.cmd, t.telemetry.yaw_deg);
+      t.cmd_ned = tc::body_to_ned(*t.gate.cmd, t.telemetry.yaw_deg);
       if (drone_->send_velocity_cmd(*t.cmd_ned))
       {
         ++counters_.commands_sent;
@@ -508,8 +508,8 @@ public:
 
     t.frame_age_ms = (source_->now_s() - t.frame.timestamp_s) * 1000.0;
 
-    const af::Detection* measured =
-        (!t.out.tracked.empty() && t.out.tracked.front().validity == af::Validity::Fresh)
+    const tc::Detection* measured =
+        (!t.out.tracked.empty() && t.out.tracked.front().validity == tc::Validity::Fresh)
             ? &t.out.tracked.front()
             : nullptr;
     if (const auto truth = ground_truth_.find(counters_.frames); truth != ground_truth_.end())
@@ -518,14 +518,14 @@ public:
     }
     if (recorder_.is_open())
     {
-      af::FrameRecord rec;
+      tc::FrameRecord rec;
       rec.seq = t.frame.seq;
       rec.timestamp_s = t.frame.timestamp_s;
       rec.tracked = t.out.tracked;
       rec.pose = t.out.pose;
       rec.telemetry = t.telemetry;
       rec.cmd_ned = t.cmd_ned;
-      rec.safety_state = af::to_string(gate_.state());
+      rec.safety_state = tc::to_string(gate_.state());
       rec.detect_ms = t.out.timings.detect_ms;
       rec.total_ms = t.out.timings.total_ms();
       recorder_.write(t.frame, std::move(rec));
@@ -548,7 +548,7 @@ public:
 
   void reset_tracking()
   {
-    recorder_.event(af::RecordedEvent::Type::Reset);
+    recorder_.event(tc::RecordedEvent::Type::Reset);
     pipeline_.reset();
     perception_.reset();
   }
@@ -557,8 +557,8 @@ public:
   // opened source) and before the first tick.
   bool start_recording(const std::string& dir, const std::string& config_text)
   {
-    af::RecordingMeta meta;
-    meta.aeroforge_version = AEROFORGE_VERSION;
+    tc::RecordingMeta meta;
+    meta.tiercel_version = TIERCEL_VERSION;
     meta.source = source_->describe();
     const cv::Size size = source_->frame_size();
     meta.width = size.width;
@@ -582,17 +582,17 @@ public:
     return perception_.empty() || perception_log_.open(perception_path);
   }
 
-  void set_ground_truth(std::map<uint64_t, af::GroundTruth> truth) { ground_truth_ = std::move(truth); }
+  void set_ground_truth(std::map<uint64_t, tc::GroundTruth> truth) { ground_truth_ = std::move(truth); }
   bool has_ground_truth() const { return !ground_truth_.empty(); }
-  af::TrackingScore score() const { return evaluator_.score(); }
+  tc::TrackingScore score() const { return evaluator_.score(); }
 
   // Several people. Call before start().
-  void set_people_truth(af::PeopleTruthMap truth) { people_truth_ = std::move(truth); }
+  void set_people_truth(tc::PeopleTruthMap truth) { people_truth_ = std::move(truth); }
   bool has_people_truth() const { return !people_truth_.empty(); }
   // The count range is the last one the perception modules reported, scored at the end
-  af::MultiTrackScore people_score() const
+  tc::MultiTrackScore people_score() const
   {
-    af::MultiTrackEvaluator copy = people_eval_;
+    tc::MultiTrackEvaluator copy = people_eval_;
     if (last_count_)
     {
       copy.set_count(*last_count_);
@@ -601,42 +601,42 @@ public:
   }
 
   // Gestures. Call before start(): the frame rate comes from the opened source.
-  void set_gesture_truth(std::vector<af::GestureWindow> windows) { gesture_truth_ = std::move(windows); }
+  void set_gesture_truth(std::vector<tc::GestureWindow> windows) { gesture_truth_ = std::move(windows); }
   bool has_gesture_truth() const { return gesture_truth_.has_value(); }
-  af::GestureScore gesture_score() const
+  tc::GestureScore gesture_score() const
   {
-    return gesture_eval_ ? gesture_eval_->score() : af::GestureScore();
+    return gesture_eval_ ? gesture_eval_->score() : tc::GestureScore();
   }
 
-  const af::RecordingWriter& recorder() const { return recorder_; }
+  const tc::RecordingWriter& recorder() const { return recorder_; }
 
-  af::Pipeline& pipeline() { return pipeline_; }
-  const af::Perception& perception() const { return perception_; }
+  tc::Pipeline& pipeline() { return pipeline_; }
+  const tc::Perception& perception() const { return perception_; }
   uint64_t intents_seen() const { return intents_seen_; }
-  af::IFrameSource& source() { return *source_; }
-  af::IDrone& drone() { return *drone_; }
-  const af::SafetyGate& gate() const { return gate_; }
+  tc::IFrameSource& source() { return *source_; }
+  tc::IDrone& drone() { return *drone_; }
+  const tc::SafetyGate& gate() const { return gate_; }
   const Counters& counters() const { return counters_; }
   const LatencyStats& detect_ms() const { return detect_ms_; }
   const LatencyStats& total_ms() const { return total_ms_; }
 
 private:
-  af::Pipeline pipeline_;
-  af::Perception perception_; // built from pipeline_.has_controller(): keep it after pipeline_
-  af::PerceptionLog perception_log_;
+  tc::Pipeline pipeline_;
+  tc::Perception perception_; // built from pipeline_.has_controller(): keep it after pipeline_
+  tc::PerceptionLog perception_log_;
   uint64_t intents_seen_{0};
-  std::unique_ptr<af::IFrameSource> source_;
-  std::unique_ptr<af::IDrone> drone_;
-  af::SafetyGate gate_;
-  af::RecordingWriter recorder_;
-  std::map<uint64_t, af::GroundTruth> ground_truth_; // by frame index; empty = no scoring
-  af::TrackingEvaluator evaluator_;
+  std::unique_ptr<tc::IFrameSource> source_;
+  std::unique_ptr<tc::IDrone> drone_;
+  tc::SafetyGate gate_;
+  tc::RecordingWriter recorder_;
+  std::map<uint64_t, tc::GroundTruth> ground_truth_; // by frame index; empty = no scoring
+  tc::TrackingEvaluator evaluator_;
   double fallback_fps_{30.0};
-  af::PeopleTruthMap people_truth_; // empty = no scoring
-  af::MultiTrackEvaluator people_eval_;
-  std::optional<af::PeopleCount> last_count_;
-  std::optional<std::vector<af::GestureWindow>> gesture_truth_;
-  std::optional<af::GestureEvaluator> gesture_eval_;
+  tc::PeopleTruthMap people_truth_; // empty = no scoring
+  tc::MultiTrackEvaluator people_eval_;
+  std::optional<tc::PeopleCount> last_count_;
+  std::optional<std::vector<tc::GestureWindow>> gesture_truth_;
+  std::optional<tc::GestureEvaluator> gesture_eval_;
   Counters counters_;
   LatencyStats detect_ms_;
   LatencyStats total_ms_;
@@ -728,15 +728,15 @@ std::set<std::string> gateable_metrics(const Options& opt)
   std::set<std::string> names;
   if (!opt.eval_path.empty())
   {
-    names.merge(af::TrackingScore::metric_names());
+    names.merge(tc::TrackingScore::metric_names());
   }
   if (!opt.eval_people_path.empty())
   {
-    names.merge(af::MultiTrackScore::metric_names());
+    names.merge(tc::MultiTrackScore::metric_names());
   }
   if (!opt.eval_gestures_path.empty())
   {
-    names.merge(af::GestureScore::metric_names());
+    names.merge(tc::GestureScore::metric_names());
   }
   return names;
 }
@@ -761,7 +761,7 @@ std::string build_report(Engine& engine, double wall_s)
                      "  \"detect_ms\": {},\n"
                      "  \"pipeline_ms\": {}{}{}\n"
                      "}}",
-                     AEROFORGE_VERSION, json_escape(engine.source().describe()),
+                     TIERCEL_VERSION, json_escape(engine.source().describe()),
                      engine.pipeline().detector_name(), c.frames, c.frames_with_target, c.frames_fresh_target,
                      c.frames_predicted, c.frames_with_pose, c.commands_sent, engine.source().failed_reads(),
                      wall_s, fps, engine.detect_ms().json(), engine.total_ms().json(),
@@ -772,7 +772,7 @@ std::string build_report(Engine& engine, double wall_s)
 // Headless front end
 // ──────────────────────────────────────────────────────────────────────────
 
-int run_headless(Engine& engine, const Options& opt, const std::vector<af::RecordedEvent>& events)
+int run_headless(Engine& engine, const Options& opt, const std::vector<tc::RecordedEvent>& events)
 {
   if (opt.roi && !engine.pipeline().target_tracker())
   {
@@ -784,7 +784,7 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
     spdlog::warn("No --roi given: the interactive tracker has nothing to follow");
   }
 
-  const double start = af::now_seconds();
+  const double start = tc::now_seconds();
   double last_frame_wall = start;
   std::optional<cv::Rect> pending_roi = opt.roi;
   size_t next_event = 0;
@@ -794,8 +794,8 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
     // Recorded actions apply just before the frame they were recorded against
     while (next_event < events.size() && events[next_event].index <= engine.counters().frames)
     {
-      const af::RecordedEvent& e = events[next_event++];
-      if (e.type == af::RecordedEvent::Type::Reset)
+      const tc::RecordedEvent& e = events[next_event++];
+      if (e.type == tc::RecordedEvent::Type::Reset)
       {
         engine.reset_tracking();
         pending_roi.reset();
@@ -810,7 +810,7 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
     if (engine.tick(t, false, false, pending_roi))
     {
       pending_roi.reset();
-      last_frame_wall = af::now_seconds();
+      last_frame_wall = tc::now_seconds();
       continue;
     }
     if (engine.source().at_end())
@@ -818,7 +818,7 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
       break;
     }
     // Live source without a frame: wait briefly, give up after 5 s of silence
-    if (af::now_seconds() - last_frame_wall > 5.0)
+    if (tc::now_seconds() - last_frame_wall > 5.0)
     {
       spdlog::error("No frames from {} for 5 s, giving up", engine.source().describe());
       break;
@@ -826,7 +826,7 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
 
-  const std::string report = build_report(engine, af::now_seconds() - start);
+  const std::string report = build_report(engine, tc::now_seconds() - start);
   std::printf("%s\n", report.c_str());
   // Written out now, not at process exit: in Debug builds the report was sometimes lost
   // (empty stdout, exit code 0) when it was left in the buffer until shutdown
@@ -849,7 +849,7 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
   }
   if (engine.has_ground_truth())
   {
-    const af::TrackingScore score = engine.score();
+    const tc::TrackingScore score = engine.score();
     if (score.frames_scored == 0)
     {
       // A score of nothing must not look like a pass
@@ -896,7 +896,7 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<af::Recor
 // GUI front end
 // ──────────────────────────────────────────────────────────────────────────
 
-#ifdef AEROFORGE_WITH_IMGUI
+#ifdef TIERCEL_WITH_IMGUI
 
 struct MouseSelection
 {
@@ -905,12 +905,12 @@ struct MouseSelection
   cv::Point end_point;
 };
 
-cv::Scalar color_for(af::Validity v)
+cv::Scalar color_for(tc::Validity v)
 {
-  return v == af::Validity::Fresh ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 165, 255);
+  return v == tc::Validity::Fresh ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 165, 255);
 }
 
-void draw_overlays(cv::Mat& img, const std::vector<af::Detection>& tracked, const MouseSelection& mouse)
+void draw_overlays(cv::Mat& img, const std::vector<tc::Detection>& tracked, const MouseSelection& mouse)
 {
   for (const auto& det : tracked)
   {
@@ -925,7 +925,7 @@ void draw_overlays(cv::Mat& img, const std::vector<af::Detection>& tracked, cons
 
     char label[64];
     std::snprintf(label, sizeof(label), "ID:%d %.0f%% %s", det.id, det.score * 100.0f,
-                  af::to_string(det.validity));
+                  tc::to_string(det.validity));
     int baseline = 0;
     const cv::Size text = cv::getTextSize(label, cv::FONT_HERSHEY_SIMPLEX, 0.5, 1, &baseline);
     const cv::Point pos(det.bbox.x, det.bbox.y - 12);
@@ -940,7 +940,7 @@ void draw_overlays(cv::Mat& img, const std::vector<af::Detection>& tracked, cons
   }
 }
 
-int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config)
+int run_gui(Engine& engine, const Options& opt, const tc::PipelineConfig& config)
 {
   cv::Size view = engine.source().frame_size();
   if (view.width <= 0 || view.height <= 0)
@@ -949,10 +949,9 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
   }
 
   const float side_w = 370.0f;
-  af::HUDConfig hud_config;
-  af::HUD hud(hud_config);
-  if (!hud.init(view.width + 40 + static_cast<int>(side_w), view.height + 230,
-                "AeroForge-Track [SIMULATION]"))
+  tc::HUDConfig hud_config;
+  tc::HUD hud(hud_config);
+  if (!hud.init(view.width + 40 + static_cast<int>(side_w), view.height + 230, "Tiercel-Track [SIMULATION]"))
   {
     spdlog::error("Failed to initialize HUD");
     return 1;
@@ -969,8 +968,8 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
 
   double fps = 0.0;
   int fps_frames = 0;
-  double fps_window_start = af::now_seconds();
-  const double wall_start = af::now_seconds();
+  double fps_window_start = tc::now_seconds();
+  const double wall_start = tc::now_seconds();
 
   Tick t; // last successfully processed frame (kept for display)
   bool have_tick = false;
@@ -999,7 +998,7 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
       if (!engine.source().is_live() && have_tick)
       {
         const double due = wall_start + t.frame.timestamp_s + 1.0 / engine.source().nominal_fps();
-        const double wait = due - af::now_seconds();
+        const double wait = due - tc::now_seconds();
         if (wait > 0.0)
         {
           std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.1)));
@@ -1030,7 +1029,7 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
       break;
     }
 
-    const double now = af::now_seconds();
+    const double now = tc::now_seconds();
     if (now - fps_window_start >= 1.0)
     {
       fps = fps_frames / (now - fps_window_start);
@@ -1050,7 +1049,7 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
     const ImVec2 img_pos = ImGui::GetCursorScreenPos();
     if (have_tick)
     {
-      af::Frame shown;
+      tc::Frame shown;
       shown.seq = t.frame.seq;
       shown.timestamp_s = t.frame.timestamp_s;
       shown.img = t.frame.img.clone(); // overlays never touch the frame the tracker saw
@@ -1127,14 +1126,14 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
     ImGui::End();
 
     // ── Safety ──
-    const af::SafetyGate::State state = engine.gate().state();
+    const tc::SafetyGate::State state = engine.gate().state();
     ImGui::SetNextWindowPos(ImVec2(right_x, 170.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(side_w, 110.0f), ImGuiCond_Always);
     ImGui::Begin("Safety", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
     ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "SIMULATION ONLY - no aircraft");
-    const ImVec4 state_color = state == af::SafetyGate::State::Enabled ? ImVec4(0.0f, 1.0f, 0.0f, 1.0f)
+    const ImVec4 state_color = state == tc::SafetyGate::State::Enabled ? ImVec4(0.0f, 1.0f, 0.0f, 1.0f)
                                                                        : ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-    ImGui::TextColored(state_color, "CONTROL: %s", af::to_string(state));
+    ImGui::TextColored(state_color, "CONTROL: %s", tc::to_string(state));
     ImGui::TextUnformatted(engine.gate().hold_to_enable() ? "Hold F to enable, SPACE = e-stop"
                                                           : "Press F to toggle, SPACE = e-stop");
     if (have_tick && t.gate.reason[0] != '\0')
@@ -1149,8 +1148,8 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
     ImGui::Begin("Telemetry (simulated)", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
     if (have_tick)
     {
-      const af::Telemetry& tel = t.telemetry;
-      ImGui::Text("State:     %s%s", af::to_string(tel.validity), tel.simulated ? " (sim)" : "");
+      const tc::Telemetry& tel = t.telemetry;
+      ImGui::Text("State:     %s%s", tc::to_string(tel.validity), tel.simulated ? " (sim)" : "");
       ImGui::Text("Altitude:  %.2f m", tel.altitude_m);
       ImGui::Text("Speed:     %.2f m/s", tel.speed_mps);
       ImGui::Text("Yaw:       %.1f deg", tel.yaw_deg);
@@ -1173,8 +1172,8 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
       ImGui::Text("Detections: %zu  Tracked: %zu", t.out.detections.size(), t.out.tracked.size());
       if (!t.out.tracked.empty())
       {
-        const af::Detection& d = t.out.tracked.front();
-        ImGui::Text("Target: %s, confidence %.0f%%", af::to_string(d.validity), d.score * 100.0f);
+        const tc::Detection& d = t.out.tracked.front();
+        ImGui::Text("Target: %s, confidence %.0f%%", tc::to_string(d.validity), d.score * 100.0f);
       }
       else
       {
@@ -1184,9 +1183,9 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
       ImGui::Separator();
       if (t.out.pose)
       {
-        const af::Pose3D& pose = *t.out.pose;
+        const tc::Pose3D& pose = *t.out.pose;
         ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.0f, 1.0f),
-                           "Target (camera frame, %s):", af::to_string(pose.validity));
+                           "Target (camera frame, %s):", tc::to_string(pose.validity));
         ImGui::Text("  X: %7.2f m (right)", pose.position_m.x());
         ImGui::Text("  Y: %7.2f m (down)", pose.position_m.y());
         ImGui::Text("  Z: %7.2f m (forward)", pose.position_m.z());
@@ -1247,13 +1246,13 @@ int run_gui(Engine& engine, const Options& opt, const af::PipelineConfig& config
   return 0;
 }
 
-#endif // AEROFORGE_WITH_IMGUI
+#endif // TIERCEL_WITH_IMGUI
 
 } // namespace
 
 // True when the config has a person detector or any perception module (pose, owner lock,
 // people count, gestures all work on people).
-bool config_looks_for_people(const af::PipelineConfig& config)
+bool config_looks_for_people(const tc::PipelineConfig& config)
 {
   if (!config.perception.empty())
   {
@@ -1272,7 +1271,7 @@ bool config_looks_for_people(const af::PipelineConfig& config)
 int main(int argc, char** argv)
 {
   // Logs go to stderr so that stdout carries only the headless JSON report
-  spdlog::set_default_logger(spdlog::stderr_color_mt("aeroforge"));
+  spdlog::set_default_logger(spdlog::stderr_color_mt("tiercel"));
   spdlog::set_level(spdlog::level::info);
 
   Options opt;
@@ -1288,12 +1287,12 @@ int main(int argc, char** argv)
     return 0;
   }
 
-  spdlog::info("AeroForge-Track v{}", AEROFORGE_VERSION);
+  spdlog::info("Tiercel-Track v{}", TIERCEL_VERSION);
 
   int exit_code = 1;
   try
   {
-    af::PipelineConfig config = af::load_config(opt.config_path);
+    tc::PipelineConfig config = tc::load_config(opt.config_path);
     if (!opt.input_override.empty())
     {
       config.input.type = "file";
@@ -1345,29 +1344,29 @@ int main(int argc, char** argv)
       }
     }
 
-    std::vector<af::RecordedEvent> events;
+    std::vector<tc::RecordedEvent> events;
     if (opt.replay_events)
     {
-      if (!opt.headless || !af::is_recording_dir(config.input.path))
+      if (!opt.headless || !tc::is_recording_dir(config.input.path))
       {
         spdlog::error("--replay-events needs --headless and a recording directory as --input");
         return 1;
       }
-      events = af::load_recording(config.input.path).events;
+      events = tc::load_recording(config.input.path).events;
     }
 
     Engine engine(config);
     if (!opt.eval_path.empty())
     {
-      engine.set_ground_truth(af::load_ground_truth(opt.eval_path));
+      engine.set_ground_truth(tc::load_ground_truth(opt.eval_path));
     }
     if (!opt.eval_people_path.empty())
     {
-      engine.set_people_truth(af::load_people_truth(opt.eval_people_path));
+      engine.set_people_truth(tc::load_people_truth(opt.eval_people_path));
     }
     if (!opt.eval_gestures_path.empty())
     {
-      engine.set_gesture_truth(af::load_gesture_truth(opt.eval_gestures_path));
+      engine.set_gesture_truth(tc::load_gesture_truth(opt.eval_gestures_path));
     }
     // A config that looks for people records people. Saving that video is the user's
     // decision to state, not a default.
@@ -1399,10 +1398,10 @@ int main(int argc, char** argv)
     }
     else
     {
-#ifdef AEROFORGE_WITH_IMGUI
+#ifdef TIERCEL_WITH_IMGUI
       exit_code = run_gui(engine, opt, config);
 #else
-      spdlog::error("This build has no GUI (AEROFORGE_WITH_IMGUI=OFF). Use --headless.");
+      spdlog::error("This build has no GUI (TIERCEL_WITH_IMGUI=OFF). Use --headless.");
       exit_code = 1;
 #endif
     }

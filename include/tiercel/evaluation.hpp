@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace af
+namespace tc
 {
 
 // What is really in one frame: the target's box, or nothing (occluded / out of view).
@@ -53,7 +53,7 @@ struct TrackingScore
 
   std::string json() const;
 
-  // Every number above by name, for gates (see aeroforge-track --gate).
+  // Every number above by name, for gates (see tiercel-track --gate).
   std::map<std::string, double> metrics() const;
   static std::set<std::string> metric_names();
 };
@@ -214,7 +214,7 @@ struct GestureWindow
 };
 
 // The names used in gesture files: the same strings as to_string(IntentKind). Kept here
-// (not by calling to_string) so the evaluation code needs nothing from af_perception; a
+// (not by calling to_string) so the evaluation code needs nothing from tc_perception; a
 // unit test checks the two agree.
 const char* gesture_name(IntentKind kind);
 std::optional<IntentKind> gesture_from_name(const std::string& name);
@@ -297,4 +297,4 @@ private:
   std::map<std::pair<int, int>, uint64_t> false_run_start_;
 };
 
-} // namespace af
+} // namespace tc

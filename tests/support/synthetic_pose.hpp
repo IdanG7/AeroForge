@@ -15,7 +15,7 @@
 // Proportions are in shoulder widths (sw): upper arm 0.8, forearm with hand 0.7, nose
 // 0.55 above the shoulder line, hips 1.35 below it.
 
-#include "aeroforge/perception.hpp"
+#include "tiercel/perception.hpp"
 
 #include <algorithm>
 #include <array>
@@ -131,10 +131,10 @@ struct Body
 };
 
 // A figure without noise: every point has confidence 1 and validity Fresh.
-inline af::Keypoints figure(const Body& body, const Posture& posture)
+inline tc::Keypoints figure(const Body& body, const Posture& posture)
 {
-  af::Keypoints kp;
-  kp.validity = af::Validity::Fresh;
+  tc::Keypoints kp;
+  kp.validity = tc::Validity::Fresh;
   const double side_left = body.mirrored ? -1.0 : 1.0; // image direction of the person's left
   const auto put = [&](size_t index, double sx, double sy)
   {
@@ -180,9 +180,9 @@ struct Noise
   double conf_sigma{0.07};
 };
 
-inline af::Keypoints with_noise(const af::Keypoints& clean, double sw, const Noise& noise, Rng& rng)
+inline tc::Keypoints with_noise(const tc::Keypoints& clean, double sw, const Noise& noise, Rng& rng)
 {
-  af::Keypoints kp = clean;
+  tc::Keypoints kp = clean;
   for (auto& p : kp.points)
   {
     const bool lost = rng.chance(noise.dropout);
@@ -509,7 +509,7 @@ struct Sample
 {
   double t_s{0.0};
   size_t segment{0}; // index into the timeline
-  af::Keypoints keypoints;
+  tc::Keypoints keypoints;
 };
 
 // The timeline sampled at `fps`, with noise

@@ -15,7 +15,7 @@ IFrameSource ──frame──▶ Pipeline ────────────�
                                    └──────────── Telemetry ◀───────────────────────┘
 ```
 
-`apps/track/aeroforge-track.cpp` owns this loop in a small `Engine` class and puts one of
+`apps/track/tiercel-track.cpp` owns this loop in a small `Engine` class and puts one of
 two front ends on it: the ImGui window, or `--headless` which prints a JSON report.
 Everything runs on one thread, one frame at a time.
 
@@ -27,21 +27,21 @@ Any exception during startup is printed and the process exits with code 1.
 
 | Target | Sources | Role |
 |--------|---------|------|
-| `af_core` | `src/core`, `src/math`, `src/config`, `src/io`, `src/eval`, `src/dji/mock_drone.cpp` | types, time, PID and Kalman maths, frame helpers, config, frame sources, recording and replay, scoring against ground truth, simulator |
-| `af_vision` | `src/vision` | colour-blob and ArUco detectors, person detector (`person_yolox`) |
-| `af_tracking` | `src/tracking` | native template tracker, learned TrackerVit tracker, Kalman smoother, native multi-person tracker (`bytetrack`), optional PyTracking bridge and Norfair client |
-| `af_perception` | `src/perception` | pose, owner lock, people count, arm gestures, keypoint replay, the module runner and the perception log |
-| `af_estimate` | `src/estimate` | size-based and ground-plane range |
-| `af_control` | `src/control`, `src/safety` | PID follow controller, `SafetyGate` |
-| `af_pipeline` | `src/pipeline` | builds the chain from a config and runs it |
-| `af_ui` | `src/ui` | GLFW + ImGui window (optional, `AEROFORGE_WITH_IMGUI`) |
+| `tc_core` | `src/core`, `src/math`, `src/config`, `src/io`, `src/eval`, `src/dji/mock_drone.cpp` | types, time, PID and Kalman maths, frame helpers, config, frame sources, recording and replay, scoring against ground truth, simulator |
+| `tc_vision` | `src/vision` | colour-blob and ArUco detectors, person detector (`person_yolox`) |
+| `tc_tracking` | `src/tracking` | native template tracker, learned TrackerVit tracker, Kalman smoother, native multi-person tracker (`bytetrack`), optional PyTracking bridge and Norfair client |
+| `tc_perception` | `src/perception` | pose, owner lock, people count, arm gestures, keypoint replay, the module runner and the perception log |
+| `tc_estimate` | `src/estimate` | size-based and ground-plane range |
+| `tc_control` | `src/control`, `src/safety` | PID follow controller, `SafetyGate` |
+| `tc_pipeline` | `src/pipeline` | builds the chain from a config and runs it |
+| `tc_ui` | `src/ui` | GLFW + ImGui window (optional, `TIERCEL_WITH_IMGUI`) |
 
-Dependencies point one way: `af_pipeline` → vision / tracking / estimate / control →
-`af_core`. `af_perception` links `af_core` and `af_vision` only; it is not part of
-`af_pipeline`, and the application builds it beside the pipeline. `af_ui` is used only by
+Dependencies point one way: `tc_pipeline` → vision / tracking / estimate / control →
+`tc_core`. `tc_perception` links `tc_core` and `tc_vision` only; it is not part of
+`tc_pipeline`, and the application builds it beside the pipeline. `tc_ui` is used only by
 the applications. Concrete module classes are private
 to their `.cpp` files; other code gets them through the factories in
-`include/aeroforge/modules.hpp`.
+`include/tiercel/modules.hpp`.
 
 ## Public headers
 
@@ -143,12 +143,12 @@ position integrates velocity in 10 ms sub-steps, commands expire after 0.5 s.
 
 ## Recording, replay and evaluation
 
-`aeroforge-track --record <dir>` writes a recording through `af::RecordingWriter`
+`tiercel-track --record <dir>` writes a recording through `tc::RecordingWriter`
 (`src/io/recording.cpp`), synchronously on the frame loop. A recording is a directory:
 
 | File | Contents |
 |------|----------|
-| `meta.json` | format version, AeroForge version, source description, frame size, nominal fps, the pipeline YAML (URL passwords replaced by `***`) |
+| `meta.json` | format version, Tiercel version, source description, frame size, nominal fps, the pipeline YAML (URL passwords replaced by `***`) |
 | `video.avi` | the frames as the pipeline received them, Motion-JPEG (lossy, so a replayed frame is close to, not identical with, the live one) |
 | `frames.jsonl` | one line per frame: index, seq, timestamp, tracked detections, pose, telemetry, simulator command, safety state, timings |
 | `events.jsonl` | target selections (with their region) and resets, keyed by frame index |
@@ -163,18 +163,18 @@ Replay: `--input <dir>` makes `make_frame_source` (`src/io/webcam_capture.cpp`) 
 `video.avi` with the recorded timestamps. `--replay-events` (headless only) re-applies the
 recorded selections and resets at their frame indices.
 
-Evaluation: `--eval <file>` loads ground truth with `af::load_ground_truth` (JSON Lines, one
+Evaluation: `--eval <file>` loads ground truth with `tc::load_ground_truth` (JSON Lines, one
 box or `"absent": true` per frame index, keyed by frame index of the recording) and feeds
-each frame's measured detection to `af::TrackingEvaluator`; the headless report gains an
+each frame's measured detection to `tc::TrackingEvaluator`; the headless report gains an
 `evaluation` block. A `Predicted` detection counts as "not measured". Scoring is
-single-target. `apps/annotate/aeroforge-annotate.cpp` is a separate ImGui tool that writes
-the ground-truth file; it needs `AEROFORGE_WITH_IMGUI`.
+single-target. `apps/annotate/tiercel-annotate.cpp` is a separate ImGui tool that writes
+the ground-truth file; it needs `TIERCEL_WITH_IMGUI`.
 
 ## Perception layer (stage B)
 
 Things that need the frame and all tracks (pose, owner lock, count, gestures) do not fit the
-single-target chain, so they live in `af_perception` and run beside it. `Engine` in
-`apps/track/aeroforge-track.cpp` calls `perception_.update(frame, t.out.tracked)` after
+single-target chain, so they live in `tc_perception` and run beside it. `Engine` in
+`apps/track/tiercel-track.cpp` calls `perception_.update(frame, t.out.tracked)` after
 `pipeline_.step()`. What `Perception` produces (`PerceptionOutput`) is written to the
 perception log, scored when ground truth is given, and counted in the headless report. It is
 never passed to `Pipeline`, `SafetyGate` or the simulator.
@@ -210,8 +210,8 @@ them. This is enforced in four places, none of them proof on its own:
    module (`gesture_*`, `voice_*`, or marked in `perception_types()`) and the pipeline has a
    controller. `Perception`'s constructor calls it, so no caller can skip it.
 2. Perception modules are never given a drone, a gate or a pipeline.
-3. `CMakeLists.txt` fails the configure when `af_perception` links `af_control` or
-   `af_pipeline`, or when a file in `src/perception` or `perception.hpp` includes
+3. `CMakeLists.txt` fails the configure when `tc_perception` links `tc_control` or
+   `tc_pipeline`, or when a file in `src/perception` or `perception.hpp` includes
    `safety.hpp`, `dji_iface.hpp` or `pipeline.hpp`. These are tripwires: every library is
    static and shares one include directory, so they catch the obvious ways of undoing the
    rule and nothing more.
@@ -280,9 +280,9 @@ Norfair service link described further down.
 ## Norfair service protocol (optional tracker)
 
 `src/tracking/norfair_tracker.cpp` talks to `services/norfair/norfair_service.py` through
-`af::ipc::SocketClient` and `af::ipc::MessagePackSerializer`.
+`tc::ipc::SocketClient` and `tc::ipc::MessagePackSerializer`.
 
-- Transport: Unix domain socket (default `/tmp/aeroforge_norfair.sock`), one request and
+- Transport: Unix domain socket (default `/tmp/tiercel_norfair.sock`), one request and
   one reply per frame. Each message is a 4-byte big-endian length followed by a MessagePack
   map; messages over 1 MB are refused.
 - Request: `{"version": 1, "cmd": "update", "dt": seconds, "detections": [{"id", "bbox":
@@ -305,7 +305,7 @@ Norfair service link described further down.
 scoring have `test_recording.cpp` and `test_evaluation.cpp`). `tests/integration`
 runs detectors, the tracker, video replay and the whole pipeline on generated images and a
 generated Motion-JPEG clip (`tests/support/synthetic.hpp`). The `smoke.*` CTest entries run
-the real `aeroforge-track` executable headless on that clip and on failure cases. No test
+the real `tiercel-track` executable headless on that clip and on failure cases. No test
 needs a camera, a window, a GPU, Python or a drone.
 
 ## Decisions
