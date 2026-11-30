@@ -322,18 +322,23 @@ pipeline:
 namespace
 {
 
-// The synthetic target blended with unrelated structure: `alpha` = 1 is the clean target
-cv::Mat degraded_target_frame(double alpha)
+// The synthetic target with an unrelated brightness pattern laid over it: the colours stay
+// the target's, the structure matches less the larger `strength` is (0 = clean target)
+cv::Mat degraded_target_frame(double strength)
 {
-  cv::Mat blocks(16, 16, CV_8UC3);
+  cv::Mat gains(16, 16, CV_32F);
   cv::RNG rng(4321);
-  rng.fill(blocks, cv::RNG::UNIFORM, 0, 256);
-  cv::Mat clutter;
-  cv::resize(blocks, clutter, cv::Size(synth::kTargetSize, synth::kTargetSize), 0, 0, cv::INTER_NEAREST);
+  rng.fill(gains, cv::RNG::UNIFORM, 1.0 - strength, 1.0 + strength);
+  cv::resize(gains, gains, cv::Size(synth::kTargetSize, synth::kTargetSize), 0, 0, cv::INTER_NEAREST);
+  cv::Mat gains_bgr;
+  cv::merge(std::vector<cv::Mat>{gains, gains, gains}, gains_bgr);
+
+  cv::Mat patch;
+  synth::target_patch().convertTo(patch, CV_32FC3);
+  cv::multiply(patch, gains_bgr, patch);
+  patch.convertTo(patch, CV_8UC3);
 
   cv::Mat frame = synth::background();
-  cv::Mat patch;
-  cv::addWeighted(synth::target_patch(), alpha, clutter, 1.0 - alpha, 0.0, patch);
   patch.copyTo(frame(synth::target_rect(0)));
   return frame;
 }
@@ -361,9 +366,72 @@ TEST_CASE("Template tracker re-acquires a degraded target late in an occlusion",
 
   // Back, but only a moderate visual match. The prediction's weight used to go negative
   // here and vetoed the match, so the target was dropped two frames later.
-  const auto dets = tracker->detect(make_frame(i, degraded_target_frame(0.40)));
+  const auto dets = tracker->detect(make_frame(i, degraded_target_frame(1.2)));
   REQUIRE(dets.size() == 1);
   REQUIRE(dets[0].validity == af::Validity::Fresh);
   REQUIRE(distance(dets[0].centroid, synth::target_center(0)) < 8.0);
   REQUIRE(tracker->is_tracking());
+}
+
+namespace
+{
+// A room-like static background with real edges, and a thin low-texture object (a finger)
+// that covers only part of the selected box.
+cv::Mat cluttered_background()
+{
+  cv::Mat small(30, 40, CV_8UC3);
+  cv::RNG rng(77);
+  rng.fill(small, cv::RNG::UNIFORM, 40, 220);
+  cv::Mat bg;
+  cv::resize(small, bg, cv::Size(synth::kWidth, synth::kHeight), 0, 0, cv::INTER_NEAREST);
+  cv::GaussianBlur(bg, bg, cv::Size(5, 5), 0);
+  return bg;
+}
+cv::Point finger_tip(int i)
+{
+  return {200 + 4 * i, 200};
+}
+cv::Mat finger_frame(int i)
+{
+  cv::Mat f = cluttered_background();
+  const cv::Point tip = finger_tip(i);
+  cv::rectangle(f, cv::Rect(tip.x - 14, tip.y, 28, 200), cv::Scalar(140, 170, 220), cv::FILLED);
+  cv::circle(f, tip, 14, cv::Scalar(140, 170, 220), cv::FILLED);
+  return f;
+}
+} // namespace
+
+TEST_CASE("Template tracker follows a thin object, not the background inside the box",
+          "[integration][tracking]")
+{
+  auto tracker = af::make_template_tracker();
+  // The box a user would drag: the finger tip plus background on both sides of it
+  const cv::Rect roi(finger_tip(0).x - 50, finger_tip(0).y - 30, 100, 110);
+  REQUIRE(tracker->set_roi(roi, finger_frame(0)));
+
+  // The box used to follow for a few frames, then snap back to where it was drawn and
+  // keep reporting a fresh track of the empty background
+  const int kFrames = 60;
+  double worst_error_px = 0.0;
+  for (int i = 1; i <= kFrames; ++i)
+  {
+    const auto dets = tracker->detect(make_frame(i, finger_frame(i)));
+    REQUIRE(dets.size() == 1);
+    REQUIRE(dets[0].validity == af::Validity::Fresh);
+    worst_error_px =
+        std::max(worst_error_px, static_cast<double>(std::abs(dets[0].centroid.x - finger_tip(i).x)));
+  }
+  INFO("worst horizontal error: " << worst_error_px << " px");
+  REQUIRE(worst_error_px < 12.0);
+
+  // Object gone: the background alone must not be reported as a measured target
+  bool fresh_on_background = false;
+  for (int i = 1; i <= 15; ++i)
+  {
+    for (const auto& d : tracker->detect(make_frame(kFrames + i, cluttered_background())))
+    {
+      fresh_on_background = fresh_on_background || (i > 3 && d.validity == af::Validity::Fresh);
+    }
+  }
+  REQUIRE_FALSE(fresh_on_background);
 }

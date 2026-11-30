@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated 2026-11-26. Everything on this page was checked against the source and, where
+Last updated 2026-11-29 (stage A section added; the rest is as of 2026-11-26). Everything on this page was checked against the source and, where
 it says "verified", against a run on the machine described below. Nothing is claimed from
 the older README or progress notes.
 
@@ -26,11 +26,11 @@ be run. Those items are listed as blocked or unverified below.
 | Configure (`cmake --fresh --preset win-rel -G "Visual Studio 17 2022"`) | Passed |
 | Dependency build from source | Passed, **44 minutes** |
 | Project build (`cmake --build --preset win-rel`), `/W4 /WX` | Passed, no warnings |
-| Tests (`ctest --preset win-tests`) | **45 of 45 passed**, 8 s (after merging the Norfair work from `master`; 38 of 38 before) |
-| Debug configuration in a new build directory (`win-debug` preset): configure, build, `ctest --preset win-debug-tests` | Passed, 45 of 45 after the merge. Dependencies came from vcpkg's binary cache in 3.5 s, so only the first build on a machine pays the 44 minutes |
+| Tests (`ctest --preset win-tests`) | **47 of 47 passed**, 9 s |
+| Debug configuration in a new build directory (`win-debug` preset): configure, build, `ctest --preset win-debug-tests` | Passed, 47 of 47. Dependencies came from vcpkg's binary cache in 3.5 s, so only the first build on a machine pays the 44 minutes |
 | Visual Studio 2019 generator | **Fails at link time** on this machine: vcpkg builds the dependencies with the newest installed Visual Studio (2022), and its static libraries (Catch2) need the 2022 runtime. The libraries themselves compiled. Use the 2022 generator, or pin vcpkg to the v142 toolset |
 | GCC 13.3 `-std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only` under WSL, against the vcpkg headers | Passed for every library, application and test source except `src/ui/hud.cpp` and `demo_viewer.cpp` (not included in the run). Repeated after the merge for the three Norfair sources only, including the POSIX socket code. Diagnostics only: nothing was linked or executed on Linux |
-| macOS, Linux, CI | **Not run** |
+| CI: Windows x64, macOS arm64, Linux x64 Release (GCC 15.2, no GUI), Linux x64 Debug with ASan + UBSan, clang-format | **All passed**, CI run on 2026-11-26 (pull request 1, commit `302c87a`). Build and the full test suite on each platform |
 
 Test inventory: 39 Catch2 cases (Norfair serializer, tracker fallback and pipeline wiring 7, ring buffer and frame pool 3, PID 2, Kalman 2, estimators and frames 5,
 controller and simulator 3, safety gate 3, config and pipeline construction 5, detectors 4,
@@ -59,6 +59,37 @@ deliver the first frame. Disabling its hardware-transform probe (done automatica
 2 s at the same 30 FPS. DirectShow was measured too: it works at 30 FPS only if MJPEG is
 requested after the frame size, otherwise 10 FPS.
 
+## Stage A: recording, replay, scoring and a learned tracker (2026-11-29)
+
+What was added: recording of a run to a directory and replay of it (`--record`, a recording
+directory as `--input`, `--replay-events`), scoring against ground-truth boxes (`--eval`,
+`--eval-min-auc`), the `aeroforge-annotate` tool, and a second tracker (`type: vit`, OpenCV
+TrackerVit, `configs/track_vit.yml`, model in `models/`). `vcpkg.json` now builds OpenCV with
+the `dnn` feature. Design: `plans/v0.2.0-recording-and-evaluation.md`.
+
+Environment: Windows 11 x64, Visual Studio 2022, preset `win-rel`, RelWithDebInfo / Release.
+
+| Check | Result |
+|-------|--------|
+| Test suite | **64 of 64 passed** in both Release (`win-tests`) and Debug (`win-debug-tests`) on Windows, including `smoke.replay_and_score_vit`. New and changed sources also compile with GCC 13 `-Wall -Wextra -Werror -pedantic` (syntax check only, not linked or run; `aeroforge-annotate` could not be checked that way) |
+| Synthetic 90-frame fixture (a 64 px textured square moving on a plain background), recorded, replayed from the Motion-JPEG recording and scored with `--eval`; identical on repeated runs: template tracker (`configs/track_interactive.yml`) | tracked fraction 1.000, mean IoU 0.890, success AUC 0.868 (maximum possible 0.952), precision at 20 px 1.000, mean centre error 2.26 px, 95th percentile 5.86 px, 0 losses, detect time p50 about 1.7 ms |
+| Same clip, `vit` tracker (`configs/track_vit.yml`) | tracked fraction 1.000, mean IoU 0.801, success AUC 0.784, precision at 20 px 1.000, mean centre error 4.56 px, 95th percentile 8.38 px, 0 losses, detect time p50 about 4.7 ms on the CPU |
+
+**These numbers are from one easy, synthetic clip. They say nothing about which tracker is
+better on real camera footage.** No real clip has been recorded and annotated yet, so there
+is no measurement on real footage. The earlier observation from the webcam (the template
+tracker loses a finger after 2 to 10 s) is still unmeasured and still open.
+
+Not verified:
+
+- The new code on macOS and Linux: not built there, and CI has not run on this branch.
+- `aeroforge-annotate` in use: it was compiled, but a person has not used it.
+- TrackerVit on any OpenCV version other than 4.11. The workaround for the 4.11 input
+  normalisation bug (opencv issue 30164) is compiled in only for 4.11; other versions log a
+  warning.
+- The recording hardening fixes (see `TECHNICAL_DEBT.md` 2.18 to 2.22): their tests were written after
+  the fixes and were not seen failing first.
+
 ## Inventory
 
 States: **Verified** (implemented and exercised by a test or run recorded above),
@@ -79,7 +110,7 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 | `SpscRingBuffer` | Verified functionally | Two-thread test: 200,000 items through a 16-slot buffer, in order, none lost. Not run under a thread sanitizer. Not used by anything |
 | `FramePool` | Verified | Could not be instantiated outside its own source file (missing destructor definition); fixed and tested. Not used by anything |
 | Threads, queues, back-pressure, dropped-frame accounting | Missing | Deliberately single-threaded for now, see ARCHITECTURE |
-| Recording of frames / observations | Missing | |
+| Recording of frames / observations, replay of a recording | Verified on Windows | See "Stage A" below. Motion-JPEG video, JSON Lines per frame. macOS and Linux not built yet |
 
 ### Perception
 
@@ -95,6 +126,7 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 | Norfair socket client (Unix domain socket) | Unverified on macOS / Linux, unavailable on Windows | POSIX code is as merged and has not been compiled or run on this machine. On Windows `connect()` always fails, so the tracker stays in pass-through |
 | Norfair Python service (`services/norfair`) | Unverified | Not run here |
 | Camera calibration, lens distortion | Missing | Intrinsics are typed into the config |
+| Learned single-target tracker (`type: vit`, OpenCV TrackerVit) | Verified on one synthetic clip, Windows only | See "Stage A" below. Not measured on real footage. Checked with OpenCV 4.11 only; contains a workaround for an OpenCV 4.11 bug |
 | Learned detectors (YOLO etc.) | Missing | Mentioned in old docs only |
 
 ### Estimation, control, simulation, safety
@@ -117,8 +149,9 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 |-----------|-------|-------|
 | `aeroforge-track` headless mode and JSON report | Verified | |
 | `aeroforge-track` GUI | Partial | Starts, renders, exits cleanly. Interaction not checked by a person. Video drawn 1:1, no scaling |
+| `aeroforge-annotate` (ground-truth box tool) | Partial | Compiles. Interactive use not tested by a person. Shows the image 1:1, no scaling |
 | `demo_viewer` | Unverified | Builds; not run in this pass |
-| Panels for logs, configuration editing, recording | Missing | |
+| Panels for logs, configuration editing, recording | Missing | Recording is by command-line flag `--record` only |
 
 ### Hardware
 
@@ -134,11 +167,11 @@ States: **Verified** (implemented and exercised by a test or run recorded above)
 | Subsystem | State | Notes |
 |-----------|-------|-------|
 | Windows build with VS 2022 | Verified | |
-| macOS build | Unverified | Last known good was before October 2025's PyTracking work |
-| Linux build | Unverified | Never built |
-| Sanitizer builds | Unverified | Presets exist for Clang/GCC |
-| `ci.yml` | Unverified | Rewritten; has never run (the old one never triggered on `master`) |
-| `build.yml` (build + automatic release) | Unverified | Not touched. Publishes a release when the version changes |
+| macOS build (arm64) | Verified in CI | Builds and passes the tests. Not run by a person; GUI and camera untested there |
+| Linux build (x64) | Verified in CI | Release without the GUI, and Debug with the GUI library linked. GUI and camera untested there |
+| Sanitizer builds | Verified in CI on Linux | ASan + UBSan, whole test suite. No TSan, no MSVC sanitizer |
+| `ci.yml` | Verified | CI run on 2026-11-26 (pull request 1, commit `302c87a`), all jobs green |
+| `build.yml` (release packaging) | Unverified | Manual trigger only since 2026-11-26. Has not been run since; its last automatic run on `master` failed |
 | clang-format | Passed locally | clang-format 18.1.8, `--dry-run --Werror` over `include src apps tests` |
 | clang-tidy | Not run | Not installed locally |
 | README, BUILD_INSTRUCTIONS | Rewritten to match the code | |
@@ -189,8 +222,9 @@ Not covered by that review: the CMake files, the two detectors and the Python wr
 
 ## Open checks
 
-- Nothing has been linked or run on macOS or Linux.
-- CI has not run.
+- macOS and Linux are covered by CI only: nobody has run the GUI or a camera there. Stage A (recording, scoring, `vit`, annotate tool) has not been built there at all.
+- No real-footage clip has been recorded and annotated, so no tracker has a measured score on real footage.
+- The release workflow has not been run since it became manual.
 
 ## Checklist for a person at the machine (about ten minutes)
 

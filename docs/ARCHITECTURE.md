@@ -1,6 +1,6 @@
 # Architecture
 
-Describes the code as it is on 2026-11-26. For what works and what does not, see
+Describes the code as it is on 2026-11-29. For what works and what does not, see
 `IMPLEMENTATION_STATUS.md`.
 
 ## One frame, start to finish
@@ -26,9 +26,9 @@ Any exception during startup is printed and the process exits with code 1.
 
 | Target | Sources | Role |
 |--------|---------|------|
-| `af_core` | `src/core`, `src/math`, `src/config`, `src/io`, `src/dji/mock_drone.cpp` | types, time, PID and Kalman maths, frame helpers, config, frame sources, simulator |
+| `af_core` | `src/core`, `src/math`, `src/config`, `src/io`, `src/eval`, `src/dji/mock_drone.cpp` | types, time, PID and Kalman maths, frame helpers, config, frame sources, recording and replay, scoring against ground truth, simulator |
 | `af_vision` | `src/vision` | colour-blob and ArUco detectors |
-| `af_tracking` | `src/tracking` | native template tracker, Kalman smoother, optional PyTracking bridge |
+| `af_tracking` | `src/tracking` | native template tracker, learned TrackerVit tracker, Kalman smoother, optional PyTracking bridge and Norfair client |
 | `af_estimate` | `src/estimate` | size-based and ground-plane range |
 | `af_control` | `src/control`, `src/safety` | PID follow controller, `SafetyGate` |
 | `af_pipeline` | `src/pipeline` | builds the chain from a config and runs it |
@@ -48,6 +48,8 @@ to their `.cpp` files; other code gets them through the factories in
 | `plugin.hpp` | `IDetector`, `ITargetTracker`, `ITracker`, `IEstimator`, `IController`, `Pose3D` |
 | `modules.hpp` | factories for every built-in module, `CameraIntrinsics` |
 | `io.hpp` | `IFrameSource`, `make_frame_source` |
+| `recording.hpp` | `RecordingWriter`, `Recording`, `load_recording`, `FrameRecord`, `RecordedEvent` |
+| `evaluation.hpp` | `GroundTruth`, `load_ground_truth`, `TrackingEvaluator`, `TrackingScore` |
 | `pipeline.hpp` | `Pipeline`, `PipelineOutput`, `StageTimings` |
 | `safety.hpp` | `SafetyGate` |
 | `dji_iface.hpp` | `IDrone`, `DroneCapabilities`, `make_mock_drone` |
@@ -62,6 +64,8 @@ to their `.cpp` files; other code gets them through the factories in
 - Recorded sources stamp frames with media time, `seq / fps`, so a replay produces the same
   timestamps, the same `dt` and therefore the same filter and controller behaviour on
   every run and at any processing speed.
+- A recording directory used as `--input` is stamped from `frames.jsonl`: the recorded
+  spacing between frames is kept, and the first frame is rebased to 0 like any file source.
 - `IFrameSource::now_s()` is "now" on the same clock as that source's frames. Frame age and
   target staleness are always computed against it.
 
@@ -82,7 +86,17 @@ yaw only. Gimbal pitch, roll and vehicle tilt are not modelled yet.
 **Detectors.** `interactive` (default): the native tracker, follows up to five
 user-selected regions with a per-target Kalman prediction, multi-scale template matching
 and ORB feature matching fused by confidence; during an occlusion it emits `Predicted`
-boxes and drops the target after about 45 frames. `colorball`: largest HSV blob.
+boxes and drops the target after about 45 frames. `vit`: one target, OpenCV's `TrackerVit`
+(VitTrack, a small ONNX transformer run through `cv::dnn` on the CPU) from
+`src/tracking/vit_tracker.cpp`; the model file is `models/object_tracking_vittrack_2023sep.onnx`
+and `model_path` is resolved against the working directory. A score below `score_threshold`
+counts as "not seen": the last box is shown as `Predicted` for 15 frames, then nothing, and
+after 45 frames the target is dropped. The class contains a workaround for an OpenCV 4.11
+input-normalisation bug (opencv issue 30164), compiled in only for 4.11; other OpenCV
+versions log a warning and are unverified. At selection the object is separated
+from the background inside the box (GrabCut); background pixels then count for little in
+the template match, and a match must also have the object's colours. Without this a thin
+object (a finger, a pole) was lost to the background behind it. `colorball`: largest HSV blob.
 `aruco`: marker ids and corners through OpenCV's `objdetect` module. `pytracking`:
 optional, see below.
 
@@ -100,6 +114,35 @@ target timestamps.
 
 **Simulator.** `MockDrone`: velocity follows the command through a 0.3 s first-order lag,
 position integrates velocity in 10 ms sub-steps, commands expire after 0.5 s.
+
+## Recording, replay and evaluation
+
+`aeroforge-track --record <dir>` writes a recording through `af::RecordingWriter`
+(`src/io/recording.cpp`), synchronously on the frame loop. A recording is a directory:
+
+| File | Contents |
+|------|----------|
+| `meta.json` | format version, AeroForge version, source description, frame size, nominal fps, the pipeline YAML (URL passwords replaced by `***`) |
+| `video.avi` | the frames as the pipeline received them, Motion-JPEG (lossy, so a replayed frame is close to, not identical with, the live one) |
+| `frames.jsonl` | one line per frame: index, seq, timestamp, tracked detections, pose, telemetry, simulator command, safety state, timings |
+| `events.jsonl` | target selections (with their region) and resets, keyed by frame index |
+
+`open()` refuses, without touching anything, when any of the four file names already exists
+in the directory. A write error stops the recording and is logged once; tracking goes on.
+The two `.jsonl` files are flushed per frame; `video.avi` is only complete after `close()`.
+`load_recording` throws with file and line on a missing, malformed or unknown-format
+file and ignores a last line cut short by a crash.
+
+Replay: `--input <dir>` makes `make_frame_source` (`src/io/webcam_capture.cpp`) read
+`video.avi` with the recorded timestamps. `--replay-events` (headless only) re-applies the
+recorded selections and resets at their frame indices.
+
+Evaluation: `--eval <file>` loads ground truth with `af::load_ground_truth` (JSON Lines, one
+box or `"absent": true` per frame index, keyed by frame index of the recording) and feeds
+each frame's measured detection to `af::TrackingEvaluator`; the headless report gains an
+`evaluation` block. A `Predicted` detection counts as "not measured". Scoring is
+single-target. `apps/annotate/aeroforge-annotate.cpp` is a separate ImGui tool that writes
+the ground-truth file; it needs `AEROFORGE_WITH_IMGUI`.
 
 ## Why there are no worker threads
 
@@ -168,7 +211,8 @@ Norfair service link described further down.
 
 ## Tests
 
-`tests/unit` exercises one component each with synthetic ground truth. `tests/integration`
+`tests/unit` exercises one component each with synthetic ground truth (recording and
+scoring have `test_recording.cpp` and `test_evaluation.cpp`). `tests/integration`
 runs detectors, the tracker, video replay and the whole pipeline on generated images and a
 generated Motion-JPEG clip (`tests/support/synthetic.hpp`). The `smoke.*` CTest entries run
 the real `aeroforge-track` executable headless on that clip and on failure cases. No test

@@ -62,3 +62,6 @@ __pycache__/
 
 # Local run output
 tracking_performance.csv
+
+# Recordings made with --record
+recordings/

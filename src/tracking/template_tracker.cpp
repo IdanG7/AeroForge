@@ -97,6 +97,35 @@ class InteractiveTrackerDetector : public ITargetTracker
 public:
   static constexpr int MAX_OBJECTS = 5;
 
+  // Object/background split of a selected box (see object_weights)
+  static constexpr float kBackgroundWeight = 0.1f;   // how much background pixels count when matching
+  static constexpr double kMinObjectFraction = 0.05; // below this the split found nothing usable
+  static constexpr double kMaxObjectFraction = 0.85; // above this the box is essentially all object
+  // Largest Bhattacharyya distance (0 = identical, 1 = disjoint) between the object's colour
+  // histogram and a candidate's for the candidate to count as the object
+  static constexpr double kMaxColourDistance = 0.7;
+  // Long side, in pixels, that a weighted template is reduced to before matching
+  static constexpr int kWeightedMatchPx = 64;
+  // Long side, in pixels, of the image the object/background split is computed on
+  static constexpr int kSegmentationPx = 192;
+
+  // L1-normalised hue/saturation histogram of the masked pixels. Brightness is left out so
+  // that exposure changes do not look like a different object.
+  static cv::Mat hue_saturation_histogram(const cv::Mat& bgr, const cv::Mat& mask)
+  {
+    cv::Mat hsv;
+    cv::cvtColor(bgr, hsv, cv::COLOR_BGR2HSV);
+    const int channels[] = {0, 1};
+    const int sizes[] = {16, 16};
+    const float hue_range[] = {0.0f, 180.0f};
+    const float sat_range[] = {0.0f, 256.0f};
+    const float* ranges[] = {hue_range, sat_range};
+    cv::Mat hist;
+    cv::calcHist(&hsv, 1, channels, mask, hist, 2, sizes, ranges);
+    cv::normalize(hist, hist, 1.0, 0.0, cv::NORM_L1);
+    return hist;
+  }
+
   struct TrackedObject
   {
     // Identity
@@ -107,6 +136,12 @@ public:
     // Visual templates
     cv::Mat template_gray;
     cv::Mat template_rgb;
+    // Per-pixel weight of the template (CV_32F): 1 on the object, kBackgroundWeight on the
+    // background that happened to be inside the selected box. Empty when the object could
+    // not be separated from the background; then every pixel counts equally.
+    cv::Mat template_weights;
+    // Hue/saturation histogram of the object pixels at selection time (empty for greyscale)
+    cv::Mat colour_hist;
 
     // Bounding box and scale
     cv::Rect bbox;
@@ -140,6 +175,29 @@ public:
     // Performance tracking
     double last_processing_ms{0.0};
     int template_area{0};
+
+    // 8-bit mask of the object pixels for feature extraction; empty means "everything"
+    cv::Mat object_mask() const
+    {
+      return template_weights.empty() ? cv::Mat() : cv::Mat(template_weights > 0.5f);
+    }
+
+    // True when the object pixels of `candidate` in `bgr` have roughly the colours the
+    // object had when it was selected. Always true for greyscale input.
+    bool has_object_colours(const cv::Mat& bgr, const cv::Rect& candidate) const
+    {
+      if (colour_hist.empty() || bgr.channels() != 3)
+      {
+        return true;
+      }
+      cv::Mat mask = object_mask();
+      if (!mask.empty() && mask.size() != candidate.size())
+      {
+        cv::resize(mask, mask, candidate.size(), 0, 0, cv::INTER_NEAREST);
+      }
+      const cv::Mat hist = hue_saturation_histogram(bgr(candidate), mask);
+      return cv::compareHist(colour_hist, hist, cv::HISTCMP_BHATTACHARYYA) <= kMaxColourDistance;
+    }
 
     TrackedObject()
     {
@@ -227,6 +285,79 @@ public:
 
   void process(Frame& frame) override { (void)frame; }
 
+  // Separates the selected object from the background inside `roi` (GrabCut, seeded with
+  // "everything outside the box is background"). Returns per-pixel template weights, or an
+  // empty matrix when there is no usable split: the box is the whole object, there is no
+  // surrounding context, or the image is not colour.
+  //
+  // Without this the template is mostly background whenever the object is thinner than the
+  // box (a finger, a pole, a person), and the best match stays on the background after the
+  // object has moved away.
+  static cv::Mat object_weights(const cv::Mat& frame, const cv::Rect& roi)
+  {
+    if (frame.channels() != 3)
+    {
+      return {};
+    }
+    const cv::Rect context =
+        cv::Rect(roi.x - roi.width / 2, roi.y - roi.height / 2, roi.width * 2, roi.height * 2) &
+        cv::Rect(0, 0, frame.cols, frame.rows);
+    if (static_cast<int64_t>(context.area()) * 4 < static_cast<int64_t>(roi.area()) * 5)
+    {
+      return {}; // not enough surroundings to learn what background looks like
+    }
+
+    // GrabCut's cost grows with the pixel count and it runs on the frame loop, so it works
+    // on a reduced copy: the split does not need more detail than this
+    const double shrink =
+        std::min(1.0, static_cast<double>(kSegmentationPx) / std::max(context.width, context.height));
+    cv::Mat small;
+    cv::resize(frame(context), small, cv::Size(), shrink, shrink, cv::INTER_AREA);
+    const cv::Rect local =
+        cv::Rect(cvRound((roi.x - context.x) * shrink), cvRound((roi.y - context.y) * shrink),
+                 std::max(1, cvRound(roi.width * shrink)), std::max(1, cvRound(roi.height * shrink))) &
+        cv::Rect(0, 0, small.cols, small.rows);
+    if (local.area() < 16)
+    {
+      return {};
+    }
+
+    cv::Mat labels, bgd_model, fgd_model;
+    // GrabCut seeds its colour models from the global RNG; pin it so that selecting the
+    // same region of the same frame always gives the same template
+    const auto t_start = std::chrono::steady_clock::now();
+    const uint64 saved_rng_state = cv::theRNG().state;
+    cv::theRNG().state = 0x5eed;
+    try
+    {
+      cv::grabCut(small, labels, local, bgd_model, fgd_model, 3, cv::GC_INIT_WITH_RECT);
+    }
+    catch (const cv::Exception& e)
+    {
+      cv::theRNG().state = saved_rng_state;
+      spdlog::debug("[MultiObjectTracker] Object segmentation failed: {}", e.what());
+      return {};
+    }
+    cv::theRNG().state = saved_rng_state;
+
+    cv::Mat object = (labels(local) == cv::GC_FGD) | (labels(local) == cv::GC_PR_FGD);
+    cv::resize(object, object, roi.size(), 0, 0, cv::INTER_NEAREST);
+    const double fraction = static_cast<double>(cv::countNonZero(object)) / static_cast<double>(roi.area());
+    const double elapsed_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count();
+    const bool usable = fraction >= kMinObjectFraction && fraction <= kMaxObjectFraction;
+    spdlog::info("[MultiObjectTracker] Object covers {:.0f}% of the selected box ({}), found in {:.0f} ms",
+                 fraction * 100.0, usable ? "background down-weighted" : "whole box used", elapsed_ms);
+    if (!usable)
+    {
+      return {};
+    }
+
+    cv::Mat weights(roi.size(), CV_32F, cv::Scalar(kBackgroundWeight));
+    weights.setTo(1.0f, object);
+    return weights;
+  }
+
   bool set_roi(const cv::Rect& roi, const cv::Mat& frame) override
   {
     if (frame.empty() || (frame.channels() != 3 && frame.channels() != 1))
@@ -276,6 +407,9 @@ public:
     obj.id = slot;
     obj.template_gray = template_gray;
     obj.template_rgb = template_rgb;
+    obj.template_weights = object_weights(frame, safe_roi);
+    obj.colour_hist =
+        template_rgb.channels() == 3 ? hue_saturation_histogram(template_rgb, obj.object_mask()) : cv::Mat();
     obj.bbox = safe_roi;
     obj.scale = 1.0f;
     obj.active = true;
@@ -295,7 +429,7 @@ public:
 
     // Extract ORB features from template
     obj.keypoints.clear();
-    obj.orb_detector->detectAndCompute(template_gray, cv::noArray(), obj.keypoints, obj.descriptors);
+    obj.orb_detector->detectAndCompute(template_gray, obj.object_mask(), obj.keypoints, obj.descriptors);
     spdlog::debug("[MultiObjectTracker] Extracted {} ORB features for object {}", obj.keypoints.size(), slot);
 
     // Initialize Kalman filter
@@ -413,20 +547,55 @@ public:
           cv::Rect search_roi(search_x, search_y, search_w, search_h);
           cv::Mat search_region = gray_frame(search_roi);
 
+          // Weighted matching costs several times more than plain matching, so large
+          // templates are matched at reduced resolution (long side about kWeightedMatchPx)
+          const bool weighted = !obj.template_weights.empty();
+          const float shrink =
+              weighted ? std::min(1.0f, static_cast<float>(kWeightedMatchPx) /
+                                            std::max(obj.template_gray.cols, obj.template_gray.rows))
+                       : 1.0f;
+          cv::Mat match_region = search_region;
+          if (shrink < 1.0f)
+          {
+            cv::resize(search_region, match_region, cv::Size(), shrink, shrink, cv::INTER_AREA);
+          }
+
           // Multi-scale template matching
           for (float scale : scales)
           {
+            const float resize_factor = scale * shrink;
             cv::Mat scaled_template;
-            if (std::abs(scale - 1.0f) < 0.01f)
+            cv::Mat scaled_weights;
+            if (std::abs(resize_factor - 1.0f) < 0.01f)
+            {
               scaled_template = obj.template_gray;
+              scaled_weights = obj.template_weights;
+            }
             else
-              cv::resize(obj.template_gray, scaled_template, cv::Size(), scale, scale);
+            {
+              cv::resize(obj.template_gray, scaled_template, cv::Size(), resize_factor, resize_factor,
+                         resize_factor < 1.0f ? cv::INTER_AREA : cv::INTER_LINEAR);
+              if (weighted)
+                cv::resize(obj.template_weights, scaled_weights, scaled_template.size());
+            }
 
-            if (scaled_template.cols > search_region.cols || scaled_template.rows > search_region.rows)
+            if (scaled_template.cols > match_region.cols || scaled_template.rows > match_region.rows ||
+                scaled_template.cols < 4 || scaled_template.rows < 4)
               continue;
 
             cv::Mat result;
-            cv::matchTemplate(search_region, scaled_template, result, cv::TM_CCOEFF_NORMED);
+            if (!weighted)
+            {
+              cv::matchTemplate(match_region, scaled_template, result, cv::TM_CCOEFF_NORMED);
+            }
+            else
+            {
+              cv::matchTemplate(match_region, scaled_template, result, cv::TM_CCOEFF_NORMED, scaled_weights);
+              // Weighted matching divides by the local variance; flat image regions give
+              // NaN or out-of-range values that must not win
+              cv::patchNaNs(result, 0.0);
+              result.setTo(0.0f, (result > 1.0f) | (result < -1.0f));
+            }
 
             double min_val, max_val;
             cv::Point min_loc, max_loc;
@@ -435,20 +604,30 @@ public:
             if (max_val > best_template_score)
             {
               best_template_score = static_cast<float>(max_val);
-              best_loc = max_loc;
+              best_loc = cv::Point(cvRound(max_loc.x / shrink), cvRound(max_loc.y / shrink));
               best_scale = scale;
             }
           }
 
           if (best_template_score > 0.3f)
           {
-            template_score = best_template_score;
             int new_w = static_cast<int>(obj.template_gray.cols * best_scale);
             int new_h = static_cast<int>(obj.template_gray.rows * best_scale);
             int new_x = search_roi.x + best_loc.x;
             int new_y = search_roi.y + best_loc.y;
-            template_bbox = cv::Rect(new_x, new_y, new_w, new_h);
-            template_pos = cv::Point2f(new_x + new_w / 2.0f, new_y + new_h / 2.0f);
+            // Positions found at reduced resolution are rounded back up to full size and
+            // can land a few pixels past the image edge
+            const cv::Rect candidate =
+                cv::Rect(new_x, new_y, new_w, new_h) & cv::Rect(0, 0, gray_frame.cols, gray_frame.rows);
+            // Normalised correlation ignores brightness and colour, so a flat object can
+            // "match" unrelated background. The candidate must also have the object's colours.
+            if (candidate.area() >= 100 && obj.has_object_colours(frame.img, candidate))
+            {
+              template_score = best_template_score;
+              template_bbox = candidate;
+              template_pos =
+                  cv::Point2f(candidate.x + candidate.width / 2.0f, candidate.y + candidate.height / 2.0f);
+            }
           }
         }
       }
@@ -579,7 +758,8 @@ public:
             // Occasionally update ORB features too
             if (frame_count_ % 30 == 0)
             {
-              obj.orb_detector->detectAndCompute(new_template, cv::noArray(), obj.keypoints, obj.descriptors);
+              obj.orb_detector->detectAndCompute(new_template, obj.object_mask(), obj.keypoints,
+                                                 obj.descriptors);
             }
           }
         }

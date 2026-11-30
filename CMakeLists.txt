@@ -100,6 +100,10 @@ add_library(af_core STATIC
 
   # IO
   src/io/webcam_capture.cpp
+  src/io/recording.cpp
+
+  # Evaluation
+  src/eval/evaluation.cpp
 
   # Mock drone
   src/dji/mock_drone.cpp
@@ -120,6 +124,8 @@ target_link_libraries(af_core
     fmt::fmt
     spdlog::spdlog
     yaml-cpp::yaml-cpp
+  PRIVATE
+    nlohmann_json::nlohmann_json
 )
 
 target_compile_definitions(af_core
@@ -187,6 +193,7 @@ target_link_libraries(af_vision
 add_library(af_tracking STATIC
   src/tracking/kalman_tracker.cpp
   src/tracking/template_tracker.cpp
+  src/tracking/vit_tracker.cpp
   src/tracking/pytracking_iface.cpp
   src/tracking/norfair_tracker.cpp
   src/ipc/socket_client.cpp

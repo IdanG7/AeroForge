@@ -3,9 +3,8 @@ name: CI
 # Build and test on every push and pull request. No tagging, no releases: publishing
 # lives in build.yml.
 #
-# Status: the Windows job mirrors the configuration verified locally (see
-# docs/IMPLEMENTATION_STATUS.md). The macOS and Linux jobs have not produced a green run
-# yet; do not list those platforms as supported until they have.
+# All jobs were green on 2026-11-26. macOS and Linux are verified here only: nobody has
+# run the GUI or a camera on those platforms (see docs/IMPLEMENTATION_STATUS.md).
 
 on:
   push:
@@ -20,7 +19,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # vcpkg commit the dependency set was last built and tested with
+  # vcpkg commit the dependency set was last built and tested with. Keep it equal to
+  # "builtin-baseline" in vcpkg.json: the shallow checkout below only has this commit.
   VCPKG_COMMIT: adf54cf279585302d29f6789b85f56a9c4b7c75b
 
 jobs:
@@ -85,6 +85,7 @@ jobs:
           key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-${{ steps.image.outputs.version }}
           restore-keys: |
             vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_COMMIT }}-
 
       - name: Set up vcpkg
         shell: bash

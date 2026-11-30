@@ -1,4 +1,5 @@
 #include "aeroforge/io.hpp"
+#include "aeroforge/recording.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -105,7 +106,8 @@ public:
 
   std::string describe() const override
   {
-    return cfg_.type == "webcam" ? "webcam " + std::to_string(cfg_.device) : "stream " + cfg_.path;
+    return cfg_.type == "webcam" ? "webcam " + std::to_string(cfg_.device)
+                                 : "stream " + redact_url_credentials(cfg_.path);
   }
 
 private:
@@ -139,11 +141,31 @@ private:
 class FileCapture : public IFrameSource
 {
 public:
-  explicit FileCapture(const InputConfig& cfg) : cfg_(cfg), mirror_(cfg.mirror.value_or(false)) {}
+  // `timestamps`, when not empty, gives the time of each frame (a recording made by
+  // RecordingWriter); the source then ends after that many frames and never loops.
+  explicit FileCapture(const InputConfig& cfg, std::vector<double> timestamps = {},
+                       std::string description = {})
+      : cfg_(cfg), mirror_(cfg.mirror.value_or(false)), timestamps_(std::move(timestamps)),
+        description_(std::move(description))
+  {
+    if (!timestamps_.empty())
+    {
+      cfg_.loop = false;
+    }
+  }
 
   bool open() override
   {
-    cap_.open(cfg_.path);
+    // A recording is always Motion-JPEG AVI: decode it with OpenCV's built-in reader only,
+    // so a file that merely claims to be one never reaches a system codec
+    if (timestamps_.empty())
+    {
+      cap_.open(cfg_.path);
+    }
+    else
+    {
+      cap_.open(cfg_.path, cv::CAP_OPENCV_MJPEG);
+    }
     if (!cap_.isOpened())
     {
       spdlog::error("Failed to open video file '{}' (check the path and that the codec is "
@@ -156,9 +178,8 @@ public:
     at_end_ = false;
     size_ = cv::Size(static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_WIDTH)),
                      static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_HEIGHT)));
-    spdlog::info("Opened {}: {}x{} @ {:.2f} FPS, loop={}", describe(),
-                 static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_WIDTH)),
-                 static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_HEIGHT)), fps_, cfg_.loop);
+    spdlog::info("Opened {}: {}x{} @ {:.2f} FPS, loop={}", describe(), size_.width, size_.height, fps_,
+                 cfg_.loop);
     return true;
   }
 
@@ -168,6 +189,11 @@ public:
   {
     if (!cap_.isOpened() || at_end_)
     {
+      return false;
+    }
+    if (!timestamps_.empty() && seq_ >= timestamps_.size())
+    {
+      at_end_ = true;
       return false;
     }
 
@@ -195,7 +221,7 @@ public:
   double nominal_fps() const override { return fps_; }
   cv::Size frame_size() const override { return size_; }
   uint64_t failed_reads() const override { return 0; }
-  std::string describe() const override { return "file " + cfg_.path; }
+  std::string describe() const override { return description_.empty() ? "file " + cfg_.path : description_; }
 
 private:
   bool stamp(Frame& out)
@@ -205,13 +231,15 @@ private:
       cv::flip(out.img, out.img, 1);
     }
     out.seq = seq_++;
-    out.timestamp_s = static_cast<double>(out.seq) / fps_;
+    out.timestamp_s = timestamps_.empty() ? static_cast<double>(out.seq) / fps_ : timestamps_[out.seq];
     last_timestamp_s_ = out.timestamp_s;
     return true;
   }
 
   InputConfig cfg_;
   bool mirror_;
+  std::vector<double> timestamps_;
+  std::string description_;
   cv::VideoCapture cap_;
   double fps_{30.0};
   cv::Size size_;
@@ -236,6 +264,29 @@ std::unique_ptr<IFrameSource> make_frame_source(const InputConfig& input)
     }
     if (input.type == "file")
     {
+      if (is_recording_dir(input.path))
+      {
+        // Frames come from the recording's video, their times from what was recorded, so
+        // the replay sees the same time steps as the original run
+        const Recording rec = load_recording(input.path);
+        if (rec.frames.empty())
+        {
+          throw std::invalid_argument("recording '" + input.path + "' contains no frames");
+        }
+        // Rebased to start at zero like any file source: a live recording carries the
+        // clock of the machine that made it, and only the steps between frames matter
+        const double origin_s = rec.frames.front().timestamp_s;
+        std::vector<double> timestamps;
+        timestamps.reserve(rec.frames.size());
+        for (const auto& f : rec.frames)
+        {
+          timestamps.push_back(f.timestamp_s - origin_s);
+        }
+        InputConfig cfg = input;
+        cfg.path = rec.video_path;
+        cfg.mirror = false; // frames were recorded as the pipeline saw them
+        return std::make_unique<FileCapture>(cfg, std::move(timestamps), "recording " + input.path);
+      }
       return std::make_unique<FileCapture>(input);
     }
     return std::make_unique<LiveCapture>(input);
