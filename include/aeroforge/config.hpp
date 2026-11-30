@@ -80,6 +80,7 @@ struct PipelineConfig
 {
   InputConfig input;
   std::vector<ModuleConfig> modules;
+  std::vector<ModuleConfig> perception; // run after the tracker, see perception.hpp
   std::vector<SinkConfig> sinks;
   SafetyConfig safety;
 };

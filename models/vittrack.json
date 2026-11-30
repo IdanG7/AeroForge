@@ -1,0 +1,8 @@
+{
+  "file": "object_tracking_vittrack_2023sep.onnx",
+  "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_tracking_vittrack/object_tracking_vittrack_2023sep.onnx",
+  "sha256": "2990f0b7cd44d92afa48cd97db6de7be113fc1d9594fddb74e2725c10478e91d",
+  "size": 714726,
+  "licence": "Apache-2.0",
+  "source": "OpenCV Zoo, models/object_tracking_vittrack"
+}

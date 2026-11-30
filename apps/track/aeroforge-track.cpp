@@ -12,6 +12,7 @@
 #include "aeroforge/evaluation.hpp"
 #include "aeroforge/io.hpp"
 #include "aeroforge/math.hpp"
+#include "aeroforge/perception.hpp"
 #include "aeroforge/pipeline.hpp"
 #include "aeroforge/recording.hpp"
 #include "aeroforge/safety.hpp"
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <opencv2/imgproc.hpp>
@@ -285,6 +287,7 @@ struct Tick
   af::Frame frame;
   af::Telemetry telemetry;
   af::PipelineOutput out;
+  af::PerceptionOutput perception;
   af::SafetyGate::Result gate;
   std::optional<Eigen::Vector3d> cmd_ned;
   double frame_age_ms{0.0};
@@ -294,8 +297,8 @@ class Engine
 {
 public:
   explicit Engine(const af::PipelineConfig& config)
-      : pipeline_(config), source_(af::make_frame_source(config.input)), drone_(af::make_mock_drone()),
-        gate_(config.safety)
+      : pipeline_(config), perception_(config, pipeline_.has_controller()),
+        source_(af::make_frame_source(config.input)), drone_(af::make_mock_drone()), gate_(config.safety)
   {
   }
 
@@ -312,6 +315,7 @@ public:
   void stop()
   {
     recorder_.close();
+    perception_log_.close();
     drone_->hold();
     drone_->disconnect();
     source_->close();
@@ -354,6 +358,12 @@ public:
 
     const bool control_enabled = gate_.state() == af::SafetyGate::State::Enabled;
     t.out = pipeline_.step(t.frame, t.telemetry, control_enabled);
+
+    // Perception sees the tracks and adds to them; nothing it produces goes back into the
+    // pipeline or to the gate below
+    t.perception = perception_.update(t.frame, t.out.tracked);
+    intents_seen_ += t.perception.intents.size();
+    perception_log_.write(counters_.frames, t.perception);
 
     t.gate = gate_.evaluate(t.out.velocity_cmd_body, t.out.pose, t.telemetry, drone_->capabilities(),
                             source_->now_s());
@@ -411,6 +421,7 @@ public:
   {
     recorder_.event(af::RecordedEvent::Type::Reset);
     pipeline_.reset();
+    perception_.reset();
   }
 
   // Starts saving the run. Call it after start() (the frame size and rate come from the
@@ -425,7 +436,21 @@ public:
     meta.height = size.height;
     meta.fps = source_->nominal_fps();
     meta.config_text = config_text;
-    return recorder_.open(dir, meta);
+    // Checked before the recording is created, so a leftover log cannot leave a new, empty
+    // recording behind
+    const std::string perception_path = (std::filesystem::path(dir) / "perception.jsonl").string();
+    std::error_code ec;
+    if (!perception_.empty() && std::filesystem::exists(std::filesystem::symlink_status(perception_path, ec)))
+    {
+      spdlog::error("Cannot record to '{}': it already contains perception.jsonl", dir);
+      return false;
+    }
+    if (!recorder_.open(dir, meta))
+    {
+      return false;
+    }
+    // Boxes, keypoints and intents per frame, next to the recording. No image data.
+    return perception_.empty() || perception_log_.open(perception_path);
   }
 
   void set_ground_truth(std::map<uint64_t, af::GroundTruth> truth) { ground_truth_ = std::move(truth); }
@@ -434,6 +459,8 @@ public:
   const af::RecordingWriter& recorder() const { return recorder_; }
 
   af::Pipeline& pipeline() { return pipeline_; }
+  const af::Perception& perception() const { return perception_; }
+  uint64_t intents_seen() const { return intents_seen_; }
   af::IFrameSource& source() { return *source_; }
   af::IDrone& drone() { return *drone_; }
   const af::SafetyGate& gate() const { return gate_; }
@@ -443,6 +470,9 @@ public:
 
 private:
   af::Pipeline pipeline_;
+  af::Perception perception_; // built from pipeline_.has_controller(): keep it after pipeline_
+  af::PerceptionLog perception_log_;
+  uint64_t intents_seen_{0};
   std::unique_ptr<af::IFrameSource> source_;
   std::unique_ptr<af::IDrone> drone_;
   af::SafetyGate gate_;
@@ -478,6 +508,23 @@ std::string json_escape(const std::string& in)
   return out;
 }
 
+// Empty when no perception module is configured. "intents_to_control" is a constant: in
+// this version no intent is connected to a control output.
+std::string perception_report(const Engine& engine)
+{
+  if (engine.perception().empty())
+  {
+    return {};
+  }
+  std::string names;
+  for (const auto& name : engine.perception().module_names())
+  {
+    names += (names.empty() ? "\"" : ", \"") + json_escape(name) + "\"";
+  }
+  return fmt::format(",\n  \"perception\": {{\"modules\": [{}], \"intents\": {}, \"intents_to_control\": 0}}",
+                     names, engine.intents_seen());
+}
+
 std::string build_report(Engine& engine, double wall_s)
 {
   const Counters& c = engine.counters();
@@ -497,12 +544,13 @@ std::string build_report(Engine& engine, double wall_s)
       "  \"wall_time_s\": {:.3f},\n"
       "  \"throughput_fps\": {:.2f},\n"
       "  \"detect_ms\": {},\n"
-      "  \"pipeline_ms\": {}{}\n"
+      "  \"pipeline_ms\": {}{}{}\n"
       "}}",
       AEROFORGE_VERSION, json_escape(engine.source().describe()), engine.pipeline().detector_name(), c.frames,
       c.frames_with_target, c.frames_fresh_target, c.frames_predicted, c.frames_with_pose, c.commands_sent,
       engine.source().failed_reads(), wall_s, fps, engine.detect_ms().json(), engine.total_ms().json(),
-      engine.has_ground_truth() ? ",\n  \"evaluation\": " + engine.score().json() : std::string());
+      engine.has_ground_truth() ? ",\n  \"evaluation\": " + engine.score().json() : std::string(),
+      perception_report(engine));
 }
 
 // ──────────────────────────────────────────────────────────────────────────

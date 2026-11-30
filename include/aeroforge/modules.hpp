@@ -3,6 +3,7 @@
 // Factories for the built-in pipeline modules. Each factory validates its parameters and
 // throws std::invalid_argument with an actionable message when they are unusable.
 
+#include "config.hpp"
 #include "plugin.hpp"
 
 #include <memory>
@@ -40,6 +41,10 @@ std::unique_ptr<ITargetTracker> make_template_tracker(const std::string& perf_cs
 // the dnn module; without it, selecting a target fails with an error.
 std::unique_ptr<ITargetTracker> make_vit_tracker(const std::string& model_path, double score_threshold = 0.3);
 
+// People in the frame (config type `person_yolox`). Reads its own parameters from the
+// config entry.
+std::unique_ptr<IDetector> make_person_yolox_detector(const ModuleConfig& config);
+
 // ── Trackers ──────────────────────────────────────────────────────────────
 
 // Constant-velocity Kalman smoothing of the first detection's centroid.
@@ -53,6 +58,10 @@ std::unique_ptr<ITracker> make_kalman_tracker(double q, double r);
 std::unique_ptr<ITracker> make_norfair_tracker(const std::string& socket_path, int timeout_ms = 500,
                                                bool auto_reconnect = true,
                                                double reconnect_max_interval_s = 10.0);
+
+// Tracks several people by matching detections to tracks (config type `bytetrack`).
+// Native: no Python service. Reads its own parameters from the config entry.
+std::unique_ptr<ITracker> make_bytetrack_tracker(const ModuleConfig& config);
 
 // ── Estimators ────────────────────────────────────────────────────────────
 

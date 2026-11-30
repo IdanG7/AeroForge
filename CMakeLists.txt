@@ -61,7 +61,7 @@ endif()
 # ──────────────────────────────────────────────────────────────────────────
 
 # Only modules from the main OpenCV repository are used (no opencv_contrib).
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio video features2d objdetect)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio video features2d objdetect dnn)
 find_package(Eigen3 REQUIRED)
 find_package(fmt REQUIRED)
 find_package(spdlog REQUIRED)
@@ -89,11 +89,13 @@ add_library(af_core STATIC
   # Core
   src/core/frame_pool.cpp
   src/core/timing.cpp
+  src/core/sha256.cpp
 
   # Math
   src/math/pid.cpp
   src/math/kalman.cpp
   src/math/frames.cpp
+  src/math/assignment.cpp
 
   # Config
   src/config/loader.cpp
@@ -171,6 +173,7 @@ endif()
 add_library(af_vision STATIC
   src/vision/detector_colorball.cpp
   src/vision/detector_aruco.cpp
+  src/vision/detector_person_yolox.cpp
 )
 
 target_include_directories(af_vision
@@ -184,6 +187,7 @@ target_link_libraries(af_vision
     af_core
     opencv_imgproc
     opencv_objdetect
+    opencv_dnn
 )
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -196,6 +200,7 @@ add_library(af_tracking STATIC
   src/tracking/vit_tracker.cpp
   src/tracking/pytracking_iface.cpp
   src/tracking/norfair_tracker.cpp
+  src/tracking/bytetrack_tracker.cpp
   src/ipc/socket_client.cpp
   src/ipc/msgpack_serializer.cpp
 )
@@ -257,6 +262,57 @@ target_link_libraries(af_control
   PUBLIC
     af_core
 )
+
+# ──────────────────────────────────────────────────────────────────────────
+# Perception library (pose, owner lock, people count, gestures)
+# ──────────────────────────────────────────────────────────────────────────
+
+add_library(af_perception STATIC
+  src/perception/perception.cpp
+  src/perception/perception_log.cpp
+  src/perception/pose_dnn.cpp
+  src/perception/owner_aruco.cpp
+  src/perception/people_counter.cpp
+  src/perception/gesture_arm.cpp
+  src/perception/keypoint_replay.cpp
+)
+
+target_include_directories(af_perception
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+target_link_libraries(af_perception
+  PUBLIC
+    af_core
+    af_vision
+  PRIVATE
+    nlohmann_json::nlohmann_json
+)
+
+# Gestures and voice produce intents, and intents are not connected to control. What
+# guarantees that is the code: perception is never handed a drone, a gate or a pipeline.
+# The two checks below only catch the obvious ways of undoing it (they are tripwires, not
+# proof: every library here is static and shares one include directory).
+get_target_property(_af_perception_links af_perception LINK_LIBRARIES)
+foreach(_forbidden af_control af_pipeline)
+  if(_forbidden IN_LIST _af_perception_links)
+    message(FATAL_ERROR "af_perception must not link ${_forbidden} (intents stay separate from control)")
+  endif()
+endforeach()
+file(GLOB _af_perception_sources CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/perception/*.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/aeroforge/perception.hpp")
+foreach(_source IN LISTS _af_perception_sources)
+  file(STRINGS "${_source}" _forbidden_includes
+    REGEX "#[ ]*include.*(safety|dji_iface|pipeline)[.]hpp")
+  if(_forbidden_includes)
+    message(FATAL_ERROR
+      "${_source} includes a control, drone or pipeline header (${_forbidden_includes}). "
+      "Perception must stay separate from control.")
+  endif()
+endforeach()
 
 # ──────────────────────────────────────────────────────────────────────────
 # Pipeline library (builds the module chain from a config)

@@ -1,0 +1,13 @@
+# Test fixture: an empty perception list behaves exactly like no list.
+pipeline:
+  input:
+    type: webcam
+  modules:
+    - name: detector
+      type: interactive
+    - name: tracker
+      type: kalman
+      params:
+        q: 0.02
+        r: 0.20
+  perception: []

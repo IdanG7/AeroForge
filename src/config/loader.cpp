@@ -122,6 +122,30 @@ void require(bool ok, const std::string& origin, const std::string& what)
   }
 }
 
+std::vector<ModuleConfig> read_module_list(const YAML::Node& list, const std::string& origin,
+                                           const std::string& list_path)
+{
+  std::vector<ModuleConfig> out;
+  if (!list.IsDefined() || list.IsNull())
+  {
+    return out;
+  }
+  require(list.IsSequence(), origin, list_path + " must be a list");
+  size_t index = 0;
+  for (const auto& mod_node : list)
+  {
+    const std::string path = list_path + "[" + std::to_string(index++) + "]";
+    require(mod_node.IsMap(), origin, path + " must be a mapping with 'type'");
+    ModuleConfig mod;
+    mod.type = read_key<std::string>(mod_node, "type", "", origin, path);
+    require(!mod.type.empty(), origin, path + " is missing 'type'");
+    mod.name = read_key<std::string>(mod_node, "name", mod.type, origin, path);
+    mod.params = read_params(mod_node["params"], origin, path);
+    out.push_back(std::move(mod));
+  }
+  return out;
+}
+
 PipelineConfig from_root(const YAML::Node& root, const std::string& origin)
 {
   if (!root.IsMap() || !root["pipeline"].IsDefined() || !root["pipeline"].IsMap())
@@ -164,24 +188,9 @@ PipelineConfig from_root(const YAML::Node& root, const std::string& origin)
   require(in.width > 0 && in.height > 0 && in.fps > 0, origin,
           "pipeline.input.size width, height and fps must all be > 0");
 
-  // ── modules ──
-  const YAML::Node modules = pipeline["modules"];
-  if (modules.IsDefined() && !modules.IsNull())
-  {
-    require(modules.IsSequence(), origin, "pipeline.modules must be a list");
-    size_t index = 0;
-    for (const auto& mod_node : modules)
-    {
-      const std::string path = "pipeline.modules[" + std::to_string(index++) + "]";
-      require(mod_node.IsMap(), origin, path + " must be a mapping with 'type'");
-      ModuleConfig mod;
-      mod.type = read_key<std::string>(mod_node, "type", "", origin, path);
-      require(!mod.type.empty(), origin, path + " is missing 'type'");
-      mod.name = read_key<std::string>(mod_node, "name", mod.type, origin, path);
-      mod.params = read_params(mod_node["params"], origin, path);
-      config.modules.push_back(std::move(mod));
-    }
-  }
+  // ── modules and perception: the same shape, a list of {type, name, params} ──
+  config.modules = read_module_list(pipeline["modules"], origin, "pipeline.modules");
+  config.perception = read_module_list(pipeline["perception"], origin, "pipeline.perception");
 
   // ── sinks ──
   const YAML::Node sinks = pipeline["sinks"];

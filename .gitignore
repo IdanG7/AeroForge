@@ -30,6 +30,13 @@ CMakeFiles/
 *.cmake
 !CMakeLists.txt
 !cmake/*.cmake
+!tools/*.cmake
+
+# Model files are fetched by tools/fetch_models.cmake, not committed (VitTrack is the
+# one exception, kept from before the fetch script existed)
+models/*.onnx
+models/*.part
+!models/object_tracking_vittrack_2023sep.onnx
 
 # Run artifacts
 runs/

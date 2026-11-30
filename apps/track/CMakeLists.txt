@@ -9,6 +9,7 @@ add_executable(aeroforge-track
 target_link_libraries(aeroforge-track
   PRIVATE
     af_pipeline
+    af_perception
 )
 
 if(AEROFORGE_WITH_IMGUI)

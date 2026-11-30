@@ -53,8 +53,8 @@ CameraIntrinsics intrinsics_from(const ModuleConfig& mod)
   return k;
 }
 
-const char* kKnownTypes = "detectors: interactive, vit, colorball, aruco, pytracking; "
-                          "trackers: kalman, norfair; estimators: size_based, ground_plane; "
+const char* kKnownTypes = "detectors: interactive, vit, colorball, aruco, pytracking, person_yolox; "
+                          "trackers: kalman, norfair, bytetrack; estimators: size_based, ground_plane; "
                           "controllers: pid_velocity";
 
 } // namespace
@@ -128,6 +128,14 @@ struct Pipeline::Impl
     else if (type == "aruco")
     {
       set_detector(make_aruco_detector(static_cast<int>(number_or(mod, "dict_id", 0.0))), mod);
+    }
+    else if (type == "person_yolox")
+    {
+      set_detector(make_person_yolox_detector(mod), mod);
+    }
+    else if (type == "bytetrack")
+    {
+      tracker = make_bytetrack_tracker(mod);
     }
     else if (type == "kalman")
     {

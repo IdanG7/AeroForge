@@ -14,3 +14,29 @@ from the repository root or give an absolute `model_path`.
 
 The application does not check the hash when it loads the model (see `docs/TECHNICAL_DEBT.md`
 1.21); compare it by hand after a download.
+
+## Fetching models
+
+Each model has a manifest `models/<id>.json`. Only VitTrack (`vittrack.json`) is committed as a
+binary; every other model must not be committed, it gets a manifest and is downloaded.
+
+```
+cmake -P tools/fetch_models.cmake                      # fetch whatever is missing
+cmake -DMODEL=vittrack -P tools/fetch_models.cmake     # one manifest only
+cmake -DCHECK_ONLY=ON -P tools/fetch_models.cmake      # verify only; a missing file is an error
+```
+
+It can be run from any directory. A file that is present with the right SHA-256 prints `ok` and
+causes no network access. A file that is present with a different hash is an error and is never
+overwritten. Downloads go to `<file>.part`, are hash-checked, then renamed.
+
+Manifest fields (all required):
+
+| Field | Meaning |
+|-------|---------|
+| `file` | Bare file name under `models/` (no `/`, `\` or `..`) |
+| `url` | Direct download URL, must start with `https://` |
+| `sha256` | 64 hex characters |
+| `size` | Size in bytes (integer) |
+| `licence` | Licence of the model |
+| `source` | Where the model comes from |

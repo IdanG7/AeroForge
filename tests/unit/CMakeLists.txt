@@ -4,7 +4,7 @@
 
 function(af_add_unit_test name)
   add_executable(${name} ${name}.cpp)
-  target_link_libraries(${name} PRIVATE af_pipeline Catch2::Catch2WithMain)
+  target_link_libraries(${name} PRIVATE af_pipeline af_perception Catch2::Catch2WithMain)
   catch_discover_tests(${name})
 endfunction()
 
@@ -19,3 +19,6 @@ af_add_unit_test(test_config)
 af_add_unit_test(test_norfair)
 af_add_unit_test(test_recording)
 af_add_unit_test(test_evaluation)
+af_add_unit_test(test_sha256)
+af_add_unit_test(test_assignment)
+af_add_unit_test(test_perception)

@@ -14,6 +14,12 @@ catch_discover_tests(test_tracking_pipeline)
 # Headless smoke tests of the real application (no window, no camera)
 # ──────────────────────────────────────────────────────────────────────────
 
+# Every model named by a manifest in models/ is present and has the expected SHA-256.
+# Never downloads: run `cmake -P tools/fetch_models.cmake` to get missing files.
+add_test(NAME models.present_and_verified
+  COMMAND "${CMAKE_COMMAND}" -DCHECK_ONLY=ON -P "${CMAKE_SOURCE_DIR}/tools/fetch_models.cmake")
+set_tests_properties(models.present_and_verified PROPERTIES TIMEOUT 60)
+
 add_executable(af_make_fixture ../tools/make_fixture.cpp)
 target_link_libraries(af_make_fixture PRIVATE af_core)
 
@@ -92,6 +98,25 @@ if(AEROFORGE_BUILD_APPS)
             --input "${AF_FIXTURE_VIDEO}" --eval-min-auc 0.5)
   set_tests_properties(smoke.min_auc_needs_eval PROPERTIES
     FIXTURES_REQUIRED af_video PASS_REGULAR_EXPRESSION "needs --eval" TIMEOUT 60)
+
+  # A config that asks for gestures and has a controller is refused before anything runs
+  add_test(NAME smoke.intents_never_with_controller
+    COMMAND aeroforge-track --headless
+            --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/gesture_with_controller.yml"
+            --input "${AF_FIXTURE_VIDEO}")
+  set_tests_properties(smoke.intents_never_with_controller PROPERTIES
+    FIXTURES_REQUIRED af_video
+    PASS_REGULAR_EXPRESSION "produces intents and the pipeline has a controller" TIMEOUT 60)
+
+  # An empty perception list is the same as none: the run and its report are unchanged
+  add_test(NAME smoke.empty_perception_list
+    COMMAND aeroforge-track --headless
+            --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/empty_perception.yml"
+            --input "${AF_FIXTURE_VIDEO}" --roi 100,120,64,64)
+  set_tests_properties(smoke.empty_perception_list PROPERTIES
+    FIXTURES_REQUIRED af_video
+    PASS_REGULAR_EXPRESSION "\"frames\": 90[^}]*\"frames_fresh_target\": (89|90)"
+    FAIL_REGULAR_EXPRESSION "\"perception\"" TIMEOUT 120)
 
   add_test(NAME smoke.help COMMAND aeroforge-track --help)
   set_tests_properties(smoke.help PROPERTIES PASS_REGULAR_EXPRESSION "--headless")
