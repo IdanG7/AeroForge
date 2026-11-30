@@ -1,9 +1,9 @@
-#include "aeroforge/core.hpp"
+#include "tiercel/core.hpp"
 
 #include <mutex>
 #include <queue>
 
-namespace af
+namespace tc
 {
 
 struct FramePool::Impl
@@ -59,4 +59,4 @@ size_t FramePool::available() const
   return impl_->available_.size();
 }
 
-} // namespace af
+} // namespace tc

@@ -1,4 +1,4 @@
-#include "aeroforge/core.hpp"
+#include "tiercel/core.hpp"
 
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -6,7 +6,7 @@
 
 TEST_CASE("SpscRingBuffer basic operations", "[core]")
 {
-  af::SpscRingBuffer<int, 4> buf;
+  tc::SpscRingBuffer<int, 4> buf;
 
   SECTION("Initially empty")
   {
@@ -68,7 +68,7 @@ TEST_CASE("SpscRingBuffer keeps order across two threads", "[core][concurrency]"
   // One producer, one consumer, a small buffer so that both "full" and "empty" are hit
   // many times. Every value must arrive exactly once and in order.
   constexpr int kCount = 200000;
-  af::SpscRingBuffer<int, 16> buf;
+  tc::SpscRingBuffer<int, 16> buf;
   std::atomic<bool> producer_done{false};
 
   std::thread producer(
@@ -109,7 +109,7 @@ TEST_CASE("SpscRingBuffer keeps order across two threads", "[core][concurrency]"
 
 TEST_CASE("FramePool hands out and takes back preallocated frames", "[core]")
 {
-  af::FramePool pool(2, 64, 48);
+  tc::FramePool pool(2, 64, 48);
   REQUIRE(pool.available() == 2);
 
   auto a = pool.acquire();

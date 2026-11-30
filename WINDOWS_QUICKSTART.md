@@ -24,7 +24,7 @@ Should show: `Python 3.x.x`
 Open Command Prompt (cmd) and run:
 
 ```cmd
-cd D:\Projects\AeroForge\python
+cd D:\Projects\Tiercel\python
 
 REM Create virtual environment
 python -m venv venv
@@ -50,7 +50,7 @@ This will take 5-10 minutes depending on your internet speed.
 
 ```cmd
 REM Make sure you're in the python directory with venv activated
-cd D:\Projects\AeroForge\python
+cd D:\Projects\Tiercel\python
 python pytracking_wrapper.py
 ```
 
@@ -64,16 +64,16 @@ You should see:
 
 If you see errors, see the Troubleshooting section below.
 
-### Step 4: Run AeroForge!
+### Step 4: Run Tiercel!
 
 ```cmd
-cd D:\Projects\AeroForge
+cd D:\Projects\Tiercel
 
 REM Make sure Python venv is activated
 python\venv\Scripts\activate
 
 REM Run the tracker
-build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_default.yaml
+build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_default.yaml
 ```
 
 The GUI should open showing your webcam feed!
@@ -97,7 +97,7 @@ The GUI should open showing your webcam feed!
 
 ## 📊 Tracker Options
 
-The default tracker is **DiMP** (fast and accurate). To try others, edit `apps\track\aeroforge-track.cpp` line 960:
+The default tracker is **DiMP** (fast and accurate). To try others, edit `apps\track\tiercel-track.cpp` line 960:
 
 ```cpp
 std::string tracker_name = "dimp";  // Change this!
@@ -111,7 +111,7 @@ Available options:
 
 After changing, rebuild:
 ```cmd
-cmake --build build\win-rel --config RelWithDebInfo --target aeroforge-track
+cmake --build build\win-rel --config RelWithDebInfo --target tiercel-track
 ```
 
 ## 🔧 Troubleshooting
@@ -197,17 +197,17 @@ Once it's working:
 
 **Every time you want to run:**
 ```cmd
-cd D:\Projects\AeroForge
+cd D:\Projects\Tiercel
 python\venv\Scripts\activate
-build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_default.yaml
+build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_default.yaml
 ```
 
 **Or create a shortcut:** Create `run_tracker.bat`:
 ```batch
 @echo off
-cd /d D:\Projects\AeroForge
+cd /d D:\Projects\Tiercel
 call python\venv\Scripts\activate
-build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_default.yaml
+build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_default.yaml
 pause
 ```
 
@@ -235,7 +235,7 @@ Common issues:
 
 - Full documentation: `PYTRACKING_INTEGRATION.md`
 - PyTracking GitHub: https://github.com/visionml/pytracking
-- Report issues: https://github.com/anthropics/aeroforge/issues
+- Report issues: https://github.com/anthropics/tiercel/issues
 
 ---
 

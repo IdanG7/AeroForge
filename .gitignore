@@ -30,6 +30,13 @@ CMakeFiles/
 *.cmake
 !CMakeLists.txt
 !cmake/*.cmake
+!tools/*.cmake
+
+# Model files are fetched by tools/fetch_models.cmake, not committed (VitTrack is the
+# one exception, kept from before the fetch script existed)
+models/*.onnx
+models/*.part
+!models/object_tracking_vittrack_2023sep.onnx
 
 # Run artifacts
 runs/
@@ -65,3 +72,6 @@ tracking_performance.csv
 
 # Recordings made with --record
 recordings/
+
+# Ground truth and fixtures used by tests are kept (run logs with the same extension are not)
+!tests/**/*.jsonl

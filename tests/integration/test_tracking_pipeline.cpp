@@ -1,8 +1,8 @@
 #include "../support/synthetic.hpp"
-#include "aeroforge/config.hpp"
-#include "aeroforge/io.hpp"
-#include "aeroforge/modules.hpp"
-#include "aeroforge/pipeline.hpp"
+#include "tiercel/config.hpp"
+#include "tiercel/io.hpp"
+#include "tiercel/modules.hpp"
+#include "tiercel/pipeline.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -16,19 +16,19 @@ using Catch::Approx;
 namespace
 {
 
-af::Frame make_frame(int i, cv::Mat img)
+tc::Frame make_frame(int i, cv::Mat img)
 {
-  af::Frame f;
+  tc::Frame f;
   f.seq = static_cast<uint64_t>(i);
   f.timestamp_s = i / 30.0;
   f.img = std::move(img);
   return f;
 }
 
-af::Telemetry fresh_telemetry()
+tc::Telemetry fresh_telemetry()
 {
-  af::Telemetry tel;
-  tel.validity = af::Validity::Fresh;
+  tc::Telemetry tel;
+  tel.validity = tc::Validity::Fresh;
   tel.altitude_m = 10.0;
   return tel;
 }
@@ -59,7 +59,7 @@ void write_video(const std::string& path, int frames)
 
 TEST_CASE("Template tracker follows a moving synthetic target", "[integration][tracking]")
 {
-  auto tracker = af::make_template_tracker();
+  auto tracker = tc::make_template_tracker();
   REQUIRE_FALSE(tracker->is_tracking());
 
   SECTION("Nothing is reported before a target is selected")
@@ -86,7 +86,7 @@ TEST_CASE("Template tracker follows a moving synthetic target", "[integration][t
   {
     const auto dets = tracker->detect(make_frame(i, synth::tracking_frame(i)));
     REQUIRE(dets.size() == 1);
-    REQUIRE(dets[0].validity == af::Validity::Fresh);
+    REQUIRE(dets[0].validity == tc::Validity::Fresh);
     worst_error_px = std::max(worst_error_px, distance(dets[0].centroid, synth::target_center(i)));
   }
   INFO("worst centroid error: " << worst_error_px << " px");
@@ -103,7 +103,7 @@ TEST_CASE("Template tracker follows a moving synthetic target", "[integration][t
       const auto dets = tracker->detect(make_frame(kFrames + i, synth::tracking_frame(kFrames + i, false)));
       for (const auto& d : dets)
       {
-        if (d.validity == af::Validity::Predicted)
+        if (d.validity == tc::Validity::Predicted)
         {
           saw_predicted = true;
         }
@@ -139,21 +139,21 @@ TEST_CASE("Template tracker follows a moving synthetic target", "[integration][t
 
 TEST_CASE("Recorded video replay is deterministic", "[integration][io]")
 {
-  const std::string path = temp_video("aeroforge_test_replay.avi");
+  const std::string path = temp_video("tiercel_test_replay.avi");
   const int kFrames = 30;
   write_video(path, kFrames);
 
-  af::InputConfig input;
+  tc::InputConfig input;
   input.type = "file";
   input.path = path;
 
-  auto source = af::make_frame_source(input);
+  auto source = tc::make_frame_source(input);
   REQUIRE(source->open());
   REQUIRE_FALSE(source->is_live());
   REQUIRE(source->nominal_fps() == Approx(30.0));
   REQUIRE(source->frame_size() == cv::Size(synth::kWidth, synth::kHeight));
 
-  af::Frame frame;
+  tc::Frame frame;
   int count = 0;
   while (source->read(frame))
   {
@@ -171,7 +171,7 @@ TEST_CASE("Recorded video replay is deterministic", "[integration][io]")
   SECTION("Looping keeps sequence numbers and timestamps increasing")
   {
     input.loop = true;
-    auto looped = af::make_frame_source(input);
+    auto looped = tc::make_frame_source(input);
     REQUIRE(looped->open());
     double last_t = -1.0;
     for (int i = 0; i < kFrames + 5; ++i)
@@ -189,19 +189,19 @@ TEST_CASE("Recorded video replay is deterministic", "[integration][io]")
 
 TEST_CASE("Frame source failures are reported, not thrown", "[integration][io][failure]")
 {
-  af::InputConfig input;
+  tc::InputConfig input;
   input.type = "file";
-  input.path = temp_video("aeroforge_this_file_does_not_exist.avi");
-  auto source = af::make_frame_source(input);
+  input.path = temp_video("tiercel_this_file_does_not_exist.avi");
+  auto source = tc::make_frame_source(input);
   REQUIRE_FALSE(source->open());
-  af::Frame frame;
+  tc::Frame frame;
   REQUIRE_FALSE(source->read(frame));
 
   input.type = "file";
   input.path.clear();
-  REQUIRE_THROWS_AS(af::make_frame_source(input), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::make_frame_source(input), std::invalid_argument);
   input.type = "dji";
-  REQUIRE_THROWS_AS(af::make_frame_source(input), std::invalid_argument);
+  REQUIRE_THROWS_AS(tc::make_frame_source(input), std::invalid_argument);
 }
 
 TEST_CASE("Pipeline: detect, track, estimate and control on synthetic frames", "[integration][pipeline]")
@@ -223,14 +223,14 @@ pipeline:
       type: pid_velocity
       params: { desired_offset_m: [-3, 0, 0], kp: [0.8, 0.8, 0.6], max_speed_mps: 3 }
 )";
-  af::Pipeline pipeline(af::parse_config(yaml, "test"));
+  tc::Pipeline pipeline(tc::parse_config(yaml, "test"));
   REQUIRE(pipeline.target_tracker() == nullptr); // colorball is automatic
   REQUIRE(pipeline.has_tracker());
   REQUIRE(pipeline.has_estimator());
   REQUIRE(pipeline.has_controller());
 
   const auto tel = fresh_telemetry();
-  af::PipelineOutput out;
+  tc::PipelineOutput out;
   for (int i = 0; i < 30; ++i)
   {
     out = pipeline.step(make_frame(i, synth::ball_frame(cv::Point(200 + 2 * i, 240), 30)), tel, true);
@@ -274,11 +274,11 @@ pipeline:
 
 TEST_CASE("Pipeline: interactive tracking through a replayed video", "[integration][pipeline][io]")
 {
-  const std::string path = temp_video("aeroforge_test_pipeline.avi");
+  const std::string path = temp_video("tiercel_test_pipeline.avi");
   const int kFrames = 60;
   write_video(path, kFrames);
 
-  af::PipelineConfig config = af::parse_config(R"(
+  tc::PipelineConfig config = tc::parse_config(R"(
 pipeline:
   modules:
     - { name: detector, type: interactive }
@@ -288,11 +288,11 @@ pipeline:
   config.input.type = "file";
   config.input.path = path;
 
-  af::Pipeline pipeline(config);
-  auto source = af::make_frame_source(config.input);
+  tc::Pipeline pipeline(config);
+  auto source = tc::make_frame_source(config.input);
   REQUIRE(source->open());
 
-  af::Frame frame;
+  tc::Frame frame;
   int tracked_frames = 0;
   double worst_error_px = 0.0;
   for (int i = 0; source->read(frame); ++i)
@@ -347,7 +347,7 @@ cv::Mat degraded_target_frame(double strength)
 
 TEST_CASE("Template tracker re-acquires a degraded target late in an occlusion", "[integration][tracking]")
 {
-  auto tracker = af::make_template_tracker();
+  auto tracker = tc::make_template_tracker();
   REQUIRE(tracker->set_roi(synth::target_rect(0), synth::tracking_frame(0)));
 
   int i = 1;
@@ -368,7 +368,7 @@ TEST_CASE("Template tracker re-acquires a degraded target late in an occlusion",
   // here and vetoed the match, so the target was dropped two frames later.
   const auto dets = tracker->detect(make_frame(i, degraded_target_frame(1.2)));
   REQUIRE(dets.size() == 1);
-  REQUIRE(dets[0].validity == af::Validity::Fresh);
+  REQUIRE(dets[0].validity == tc::Validity::Fresh);
   REQUIRE(distance(dets[0].centroid, synth::target_center(0)) < 8.0);
   REQUIRE(tracker->is_tracking());
 }
@@ -404,7 +404,7 @@ cv::Mat finger_frame(int i)
 TEST_CASE("Template tracker follows a thin object, not the background inside the box",
           "[integration][tracking]")
 {
-  auto tracker = af::make_template_tracker();
+  auto tracker = tc::make_template_tracker();
   // The box a user would drag: the finger tip plus background on both sides of it
   const cv::Rect roi(finger_tip(0).x - 50, finger_tip(0).y - 30, 100, 110);
   REQUIRE(tracker->set_roi(roi, finger_frame(0)));
@@ -417,7 +417,7 @@ TEST_CASE("Template tracker follows a thin object, not the background inside the
   {
     const auto dets = tracker->detect(make_frame(i, finger_frame(i)));
     REQUIRE(dets.size() == 1);
-    REQUIRE(dets[0].validity == af::Validity::Fresh);
+    REQUIRE(dets[0].validity == tc::Validity::Fresh);
     worst_error_px =
         std::max(worst_error_px, static_cast<double>(std::abs(dets[0].centroid.x - finger_tip(i).x)));
   }
@@ -430,7 +430,7 @@ TEST_CASE("Template tracker follows a thin object, not the background inside the
   {
     for (const auto& d : tracker->detect(make_frame(kFrames + i, cluttered_background())))
     {
-      fresh_on_background = fresh_on_background || (i > 3 && d.validity == af::Validity::Fresh);
+      fresh_on_background = fresh_on_background || (i > 3 && d.validity == tc::Validity::Fresh);
     }
   }
   REQUIRE_FALSE(fresh_on_background);

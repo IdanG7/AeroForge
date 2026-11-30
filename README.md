@@ -1,7 +1,8 @@
-# AeroForge
+# Tiercel
 
 A C++20 framework for real-time visual tracking, range estimation and follow-control
-research, with a built-in simulator. Version 0.1.0.
+research, with a built-in simulator. Version 0.1.0. Formerly named AeroForge; recordings made
+under that name still load.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -25,6 +26,9 @@ The honest state of every subsystem, with the evidence, is in
   from `models/`).
 - Recording of a run to a directory, replay of it, scoring against ground-truth boxes, and a
   small tool to draw those boxes.
+- People perception on the CPU: person detector, multi-person tracker, owner lock by an
+  ArUco tag, body pose, people count range and arm gestures that produce logged intents
+  only (see "People, owner lock and gestures").
 - Webcam input and video file replay with deterministic timestamps.
 - Range from apparent size or from a ground-plane intersection.
 - PID follow controller, exercised closed-loop against a kinematic simulator.
@@ -44,8 +48,8 @@ Full instructions, platform status and troubleshooting:
 and takes 30 to 60 minutes.
 
 ```powershell
-git clone https://github.com/IdanG7/AeroForge.git
-cd AeroForge
+git clone https://github.com/IdanG7/Tiercel.git
+cd Tiercel
 git clone https://github.com/microsoft/vcpkg.git vcpkg
 git -C vcpkg checkout adf54cf279585302d29f6789b85f56a9c4b7c75b
 .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
@@ -63,13 +67,13 @@ Run it:
 
 ```powershell
 # Webcam
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_interactive.yml
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_interactive.yml
 
 # Recorded video
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_interactive.yml --input clip.mp4
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_interactive.yml --input clip.mp4
 
 # No window, JSON report on stdout
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --headless --config configs\track_interactive.yml --input clip.avi --roi 100,120,64,64
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --headless --config configs\track_interactive.yml --input clip.avi --roi 100,120,64,64
 ```
 
 Controls in the window:
@@ -122,13 +126,13 @@ replay it by giving the directory as `--input`:
 
 ```powershell
 # Record. The directory must not already contain meta.json, video.avi, frames.jsonl or events.jsonl
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_interactive.yml --record recordings\desk1
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_interactive.yml --record recordings\desk1
 
 # Replay it, repeating the recorded target selections, and score the result
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --headless --config configs\track_interactive.yml --input recordings\desk1 --replay-events --eval recordings\desk1\groundtruth.jsonl --eval-min-auc 0.5
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --headless --config configs\track_interactive.yml --input recordings\desk1 --replay-events --eval recordings\desk1\groundtruth.jsonl --eval-min-auc 0.5
 
 # Draw the ground-truth boxes (writes <recording>\groundtruth.jsonl by default)
-.\build\win-rel\bin\RelWithDebInfo\aeroforge-annotate.exe recordings\desk1
+.\build\win-rel\bin\RelWithDebInfo\tiercel-annotate.exe recordings\desk1
 ```
 
 A recording is `meta.json`, `video.avi` (Motion-JPEG), `frames.jsonl` and `events.jsonl`.
@@ -136,7 +140,7 @@ Replayed timestamps keep the recorded spacing and start at 0. `--eval` adds an `
 block to the report (mean IoU, success AUC, precision at 20 px, centre error, losses). With
 `--eval-min-auc` the process exits with code 3 when the success AUC is below the limit or
 when no frame was scored. A perfect tracker scores 0.952, not 1. Scoring is single-target.
-Annotator keys are listed at the top of `apps/annotate/aeroforge-annotate.cpp`; the tool
+Annotator keys are listed at the top of `apps/annotate/tiercel-annotate.cpp`; the tool
 shows the image 1:1, and a person has not yet used it interactively.
 
 The learned tracker is `configs/track_vit.yml` (`type: vit`). Run it from the repository
@@ -145,6 +149,36 @@ checksum of the model are in [models/README.md](models/README.md). It was checke
 OpenCV 4.11 only. Results so far are on one synthetic clip and say nothing about real
 footage, see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
+## People, owner lock and gestures (webcam, no drone)
+
+`configs/track_people.yml` chains a person detector (YOLOX-s), a multi-person tracker
+(`bytetrack`, written natively), an owner lock by a worn ArUco tag, body pose, a people
+count (a range, not one number) and arm gestures. It uses OpenCV `dnn` on the CPU; no GPU
+and no Python. The models are not in the repository. Fetch them from the repository root,
+then run from the repository root so the model paths resolve:
+
+```powershell
+cmake -P tools/fetch_models.cmake
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\track_people.yml
+```
+
+The fetch script downloads each file listed in `models/*.json` and checks its SHA-256. It
+never overwrites an existing file. The YOLOX-s detector and the MediaPipe pose model
+(both Apache-2.0) are fetched automatically. RTMPose is a manual install, see
+[models/README.md](models/README.md); `configs/track_people.yml` uses MediaPipe pose
+(`model: mediapipe_pose`). `configs/detect_people.yml` runs the detector alone.
+
+What is connected and what is not: gestures (recall, confirm, point left, point right)
+produce logged intents and nothing else. No intent reaches a controller, the safety gate or
+the simulator. A config that has a gesture module and a controller is refused at startup.
+With `--record <dir>` the boxes, keypoints, owner, count and intents are also written to
+`<dir>/perception.jsonl` (no image data). With `--eval-people <file>` and `--eval-gestures
+<file>` a headless run scores tracking and gestures against annotated files, and `--gate`
+turns a metric into an exit code; `tiercel-annotate --people` and `--gestures` write those
+files. Everything so far was measured on still images and synthetic data on Windows. Nothing
+has been run on real camera footage of people. See
+[docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), "Stage B".
+
 ## Norfair tracking service (optional, macOS and Linux)
 
 `type: norfair` sends each frame's detections to a separate Python process running
@@ -152,18 +186,18 @@ footage, see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ```bash
 cd services/norfair
-./run.sh        # creates a virtual environment, installs dependencies, listens on /tmp/aeroforge_norfair.sock
+./run.sh        # creates a virtual environment, installs dependencies, listens on /tmp/tiercel_norfair.sock
 ```
 
 ```bash
-./build/mac-rel/bin/aeroforge-track --config configs/track_norfair.yml
+./build/mac-rel/bin/tiercel-track --config configs/track_norfair.yml
 ```
 
 ```yaml
 - name: tracker
   type: norfair
   params:
-    socket_path: "/tmp/aeroforge_norfair.sock"
+    socket_path: "/tmp/tiercel_norfair.sock"
     timeout_ms: 500
     auto_reconnect: true
     reconnect_max_interval_s: 10.0
@@ -192,7 +226,7 @@ for the service, on the frame loop. Tuning is described in
 No aircraft is supported. The first planned hardware target is read-only video and
 telemetry from an original DJI Mini 2 through an iPhone; that work is at the research
 stage. If you fly anything near this software, a human pilot flies it, within your local
-rules, and AeroForge only watches.
+rules, and Tiercel only watches.
 
 ## License
 

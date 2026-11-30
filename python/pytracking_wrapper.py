@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PyTracking Wrapper for AeroForge
+PyTracking Wrapper for Tiercel
 
 This script provides a JSON-based IPC interface to pytracking trackers.
 It communicates with the C++ application via stdin/stdout using JSON messages.
@@ -53,7 +53,7 @@ _json_fd = os.dup(1)
 _json_out = os.fdopen(_json_fd, 'w', buffering=1)
 
 # Protocol prefix to clearly mark JSON lines and avoid stdout noise
-AF_JSON_PREFIX = "AFJSON "
+TC_JSON_PREFIX = "AFJSON "
 
 # Redirect file descriptor 1 (stdout) to file descriptor 2 (stderr)
 # This catches C-level output from PyTorch and other native libraries
@@ -326,7 +326,7 @@ def main():
 
                 elif msg_type == "quit":
                     response = {"status": "ok"}
-                    print(AF_JSON_PREFIX + json.dumps(response), file=_json_out, flush=True)
+                    print(TC_JSON_PREFIX + json.dumps(response), file=_json_out, flush=True)
                     log_info("Shutting down")
                     break
 
@@ -337,14 +337,14 @@ def main():
                     }
 
                 # Send response
-                print(AF_JSON_PREFIX + json.dumps(response), file=_json_out, flush=True)
+                print(TC_JSON_PREFIX + json.dumps(response), file=_json_out, flush=True)
 
             except json.JSONDecodeError as e:
                 error_response = {
                     "status": "error",
                     "message": f"JSON decode error: {str(e)}"
                 }
-                print(AF_JSON_PREFIX + json.dumps(error_response), file=_json_out, flush=True)
+                print(TC_JSON_PREFIX + json.dumps(error_response), file=_json_out, flush=True)
 
             except Exception as e:
                 log_error(f"Unexpected error: {e}")
@@ -352,7 +352,7 @@ def main():
                     "status": "error",
                     "message": f"Internal error: {str(e)}"
                 }
-                print(AF_JSON_PREFIX + json.dumps(error_response), file=_json_out, flush=True)
+                print(TC_JSON_PREFIX + json.dumps(error_response), file=_json_out, flush=True)
 
     except KeyboardInterrupt:
         log_info("Interrupted")

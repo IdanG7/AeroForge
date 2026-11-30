@@ -1,0 +1,8 @@
+{
+  "file": "object_detection_yolox_2022nov.onnx",
+  "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_yolox/object_detection_yolox_2022nov.onnx",
+  "sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+  "size": 35858002,
+  "licence": "Apache-2.0",
+  "source": "OpenCV Zoo, models/object_detection_yolox (YOLOX-s, 640 input)"
+}

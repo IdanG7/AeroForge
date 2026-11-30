@@ -1,10 +1,10 @@
-#include "aeroforge/dji_iface.hpp"
+#include "tiercel/dji_iface.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <spdlog/spdlog.h>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -123,4 +123,4 @@ std::unique_ptr<IDrone> make_mock_drone()
   return std::make_unique<MockDrone>();
 }
 
-} // namespace af
+} // namespace tc

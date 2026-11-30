@@ -111,6 +111,20 @@ jobs:
           path: ${{ github.workspace }}/.vcpkg-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
+      # Model files are not in the repository (except the small VitTrack one): they are
+      # downloaded from the URLs in models/*.json and checked against the SHA-256 there.
+      - name: Cache model files
+        uses: actions/cache@v4
+        with:
+          # The committed VitTrack file is excluded: a cached copy must never replace it
+          path: |
+            models/*.onnx
+            !models/object_tracking_vittrack_2023sep.onnx
+          key: models-${{ hashFiles('models/*.json') }}
+
+      - name: Fetch model files
+        run: cmake -P tools/fetch_models.cmake
+
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
 

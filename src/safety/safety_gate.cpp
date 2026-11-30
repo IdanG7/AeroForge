@@ -1,8 +1,8 @@
-#include "aeroforge/safety.hpp"
+#include "tiercel/safety.hpp"
 
 #include <cmath>
 
-namespace af
+namespace tc
 {
 
 SafetyGate::SafetyGate(const SafetyConfig& config) : config_(config) {}
@@ -117,4 +117,4 @@ SafetyGate::Result SafetyGate::evaluate(const std::optional<Eigen::Vector3d>& cm
   return r;
 }
 
-} // namespace af
+} // namespace tc

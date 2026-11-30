@@ -1,6 +1,6 @@
 // Writes the deterministic synthetic tracking sequence to a Motion-JPEG AVI file and,
-// optionally, its exact ground truth as JSON Lines (see aeroforge/evaluation.hpp).
-// Usage: af_make_fixture <output.avi> [frames=90] [groundtruth.jsonl]
+// optionally, its exact ground truth as JSON Lines (see tiercel/evaluation.hpp).
+// Usage: tc_make_fixture <output.avi> [frames=90] [groundtruth.jsonl]
 
 #include "../support/synthetic.hpp"
 

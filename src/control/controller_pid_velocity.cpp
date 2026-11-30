@@ -1,11 +1,11 @@
-#include "aeroforge/math.hpp"
-#include "aeroforge/modules.hpp"
+#include "tiercel/math.hpp"
+#include "tiercel/modules.hpp"
 
 #include <cmath>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -111,4 +111,4 @@ std::unique_ptr<IController> make_pid_velocity_controller(const Eigen::Vector3d&
   return std::make_unique<PIDVelocityController>(desired_offset_m, kp, ki, kd, max_speed_mps);
 }
 
-} // namespace af
+} // namespace tc

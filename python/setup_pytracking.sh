@@ -1,10 +1,10 @@
 #!/bin/bash
-# Setup script for PyTracking integration with AeroForge
+# Setup script for PyTracking integration with Tiercel
 
 set -e
 
 echo "=================================================="
-echo "  AeroForge PyTracking Setup"
+echo "  Tiercel PyTracking Setup"
 echo "=================================================="
 echo ""
 

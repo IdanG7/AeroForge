@@ -1,26 +1,27 @@
 # ──────────────────────────────────────────────────────────────────────────
-# AeroForge-Track: Follow-mode application
+# Tiercel-Track: Follow-mode application
 # ──────────────────────────────────────────────────────────────────────────
 
-add_executable(aeroforge-track
-  aeroforge-track.cpp
+add_executable(tiercel-track
+  tiercel-track.cpp
 )
 
-target_link_libraries(aeroforge-track
+target_link_libraries(tiercel-track
   PRIVATE
-    af_pipeline
+    tc_pipeline
+    tc_perception
 )
 
-if(AEROFORGE_WITH_IMGUI)
-  target_link_libraries(aeroforge-track PRIVATE af_ui)
+if(TIERCEL_WITH_IMGUI)
+  target_link_libraries(tiercel-track PRIVATE tc_ui)
 endif()
 
 # Set output directory
-set_target_properties(aeroforge-track PROPERTIES
+set_target_properties(tiercel-track PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 
 # Install
-install(TARGETS aeroforge-track
+install(TARGETS tiercel-track
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )

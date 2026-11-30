@@ -1,5 +1,5 @@
-#include "aeroforge/io.hpp"
-#include "aeroforge/recording.hpp"
+#include "tiercel/io.hpp"
+#include "tiercel/recording.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -25,15 +25,15 @@ const cv::Size kSize(160, 120);
 // A fresh, empty directory path under the system temp directory
 std::string temp_dir(const char* name)
 {
-  const fs::path dir = fs::temp_directory_path() / "aeroforge_tests" / name;
+  const fs::path dir = fs::temp_directory_path() / "tiercel_tests" / name;
   std::error_code ec;
   fs::remove_all(dir, ec);
   return dir.string();
 }
 
-af::Frame frame(int i)
+tc::Frame frame(int i)
 {
-  af::Frame f;
+  tc::Frame f;
   f.seq = static_cast<uint64_t>(100 + 2 * i);       // source numbering with gaps
   f.timestamp_s = 5.0 + 0.04 * i + (i % 2) * 0.007; // uneven, as from a live camera
   f.img = cv::Mat(kSize, CV_8UC3, cv::Scalar(40, 80, 120));
@@ -41,26 +41,26 @@ af::Frame frame(int i)
   return f;
 }
 
-af::FrameRecord record_for(const af::Frame& f, int i)
+tc::FrameRecord record_for(const tc::Frame& f, int i)
 {
-  af::FrameRecord r;
+  tc::FrameRecord r;
   r.seq = f.seq;
   r.timestamp_s = f.timestamp_s;
-  af::Detection det;
+  tc::Detection det;
   det.id = 3;
   det.bbox = cv::Rect(8 + 10 * i, 48, 24, 24);
   det.centroid = cv::Point2f(20.5f + 10 * i, 60.25f);
   det.score = 0.75f;
-  det.validity = i == 2 ? af::Validity::Predicted : af::Validity::Fresh;
+  det.validity = i == 2 ? tc::Validity::Predicted : tc::Validity::Fresh;
   r.tracked.push_back(det);
   if (i != 1)
   {
-    af::Pose3D pose;
+    tc::Pose3D pose;
     pose.position_m = Eigen::Vector3d(0.1 * i, -0.2, 3.5);
     pose.timestamp_s = f.timestamp_s;
     r.pose = pose;
   }
-  r.telemetry.validity = af::Validity::Fresh;
+  r.telemetry.validity = tc::Validity::Fresh;
   r.telemetry.simulated = true;
   r.telemetry.position_m = Eigen::Vector3d(1, 2, -10);
   r.telemetry.altitude_m = 10.0;
@@ -75,10 +75,10 @@ af::FrameRecord record_for(const af::Frame& f, int i)
   return r;
 }
 
-af::RecordingMeta meta()
+tc::RecordingMeta meta()
 {
-  af::RecordingMeta m;
-  m.aeroforge_version = "test";
+  tc::RecordingMeta m;
+  m.tiercel_version = "test";
   m.source = "unit test";
   m.width = kSize.width;
   m.height = kSize.height;
@@ -90,16 +90,16 @@ af::RecordingMeta meta()
 // Writes a five-frame recording with one selection and one reset
 void write_recording(const std::string& dir)
 {
-  af::RecordingWriter writer;
+  tc::RecordingWriter writer;
   REQUIRE(writer.open(dir, meta()));
-  writer.event(af::RecordedEvent::Type::Select, cv::Rect(8, 48, 24, 24));
+  writer.event(tc::RecordedEvent::Type::Select, cv::Rect(8, 48, 24, 24));
   for (int i = 0; i < 5; ++i)
   {
     if (i == 4)
     {
-      writer.event(af::RecordedEvent::Type::Reset);
+      writer.event(tc::RecordedEvent::Type::Reset);
     }
-    const af::Frame f = frame(i);
+    const tc::Frame f = frame(i);
     REQUIRE(writer.write(f, record_for(f, i)));
   }
   REQUIRE(writer.frames_written() == 5);
@@ -120,10 +120,10 @@ TEST_CASE("A recording round-trips its per-frame results and events", "[recordin
   const std::string dir = temp_dir("roundtrip");
   write_recording(dir);
 
-  REQUIRE(af::is_recording_dir(dir));
-  const af::Recording rec = af::load_recording(dir);
+  REQUIRE(tc::is_recording_dir(dir));
+  const tc::Recording rec = tc::load_recording(dir);
 
-  REQUIRE(rec.meta.format == af::kRecordingFormat);
+  REQUIRE(rec.meta.format == tc::kRecordingFormat);
   REQUIRE(rec.meta.width == kSize.width);
   REQUIRE(rec.meta.fps == Approx(25.0));
   REQUIRE(rec.meta.config_text == meta().config_text);
@@ -131,8 +131,8 @@ TEST_CASE("A recording round-trips its per-frame results and events", "[recordin
   REQUIRE(rec.frames.size() == 5);
   for (int i = 0; i < 5; ++i)
   {
-    const af::FrameRecord expected = record_for(frame(i), i);
-    const af::FrameRecord& got = rec.frames[static_cast<size_t>(i)];
+    const tc::FrameRecord expected = record_for(frame(i), i);
+    const tc::FrameRecord& got = rec.frames[static_cast<size_t>(i)];
     REQUIRE(got.index == static_cast<uint64_t>(i));
     REQUIRE(got.seq == expected.seq);
     REQUIRE(got.timestamp_s == Approx(expected.timestamp_s).epsilon(1e-12));
@@ -149,31 +149,57 @@ TEST_CASE("A recording round-trips its per-frame results and events", "[recordin
   REQUIRE(rec.frames[3].cmd_ned->y() == Approx(-0.25));
 
   REQUIRE(rec.events.size() == 2);
-  REQUIRE(rec.events[0].type == af::RecordedEvent::Type::Select);
+  REQUIRE(rec.events[0].type == tc::RecordedEvent::Type::Select);
   REQUIRE(rec.events[0].index == 0);
   REQUIRE(rec.events[0].roi == cv::Rect(8, 48, 24, 24));
-  REQUIRE(rec.events[1].type == af::RecordedEvent::Type::Reset);
+  REQUIRE(rec.events[1].type == tc::RecordedEvent::Type::Reset);
   REQUIRE(rec.events[1].index == 4);
+}
+
+TEST_CASE("A recording made before the rename, with aeroforge_version in meta.json, still loads",
+          "[recording]")
+{
+  const std::string dir = temp_dir("old_version_key");
+  write_recording(dir);
+
+  const fs::path meta_path = fs::path(dir) / "meta.json";
+  std::string text;
+  {
+    std::ifstream in(meta_path, std::ios::binary);
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  const std::string new_key = "\"tiercel_version\"";
+  const size_t at = text.find(new_key);
+  REQUIRE(at != std::string::npos);
+  text.replace(at, new_key.size(), "\"aeroforge_version\"");
+  {
+    std::ofstream out(meta_path, std::ios::binary | std::ios::trunc);
+    out << text;
+  }
+
+  const tc::Recording rec = tc::load_recording(dir);
+  REQUIRE(rec.meta.tiercel_version == "test");
+  REQUIRE(rec.frames.size() == 5);
 }
 
 TEST_CASE("Invalid measurements do not make a recording unreadable", "[recording]")
 {
   // JSON cannot hold NaN: it is written as null and must come back as NaN
   const std::string dir = temp_dir("non_finite");
-  af::RecordingWriter writer;
+  tc::RecordingWriter writer;
   REQUIRE(writer.open(dir, meta()));
-  const af::Frame f = frame(0);
-  af::FrameRecord r = record_for(f, 0);
+  const tc::Frame f = frame(0);
+  tc::FrameRecord r = record_for(f, 0);
   const double nan = std::numeric_limits<double>::quiet_NaN();
   r.pose->position_m = Eigen::Vector3d(nan, 1.0, nan);
   r.telemetry.altitude_m = nan;
   r.tracked[0].score = std::numeric_limits<float>::infinity();
   REQUIRE(writer.write(f, r));
-  const af::Frame g = frame(1);
+  const tc::Frame g = frame(1);
   REQUIRE(writer.write(g, record_for(g, 1)));
   writer.close();
 
-  const af::Recording rec = af::load_recording(dir);
+  const tc::Recording rec = tc::load_recording(dir);
   REQUIRE(rec.frames.size() == 2);
   REQUIRE(std::isnan(rec.frames[0].pose->position_m.x()));
   REQUIRE(rec.frames[0].pose->position_m.y() == Approx(1.0));
@@ -184,22 +210,22 @@ TEST_CASE("Invalid measurements do not make a recording unreadable", "[recording
 
 TEST_CASE("Passwords in stream addresses are not stored or shown", "[recording][security]")
 {
-  REQUIRE(af::redact_url_credentials("rtsp://user:secret@10.0.0.5:554/live") ==
+  REQUIRE(tc::redact_url_credentials("rtsp://user:secret@10.0.0.5:554/live") ==
           "rtsp://***@10.0.0.5:554/live");
-  REQUIRE(af::redact_url_credentials("rtsp://10.0.0.5:554/live") == "rtsp://10.0.0.5:554/live");
-  REQUIRE(af::redact_url_credentials("http://host/path?mail=a@b.c") == "http://host/path?mail=a@b.c");
-  REQUIRE(af::redact_url_credentials("webcam 0") == "webcam 0");
-  REQUIRE(af::redact_url_credentials("") == "");
-  REQUIRE(af::redact_url_credentials("a: \"rtsp://u:p@h/x\"\nb: http://k:q@j") ==
+  REQUIRE(tc::redact_url_credentials("rtsp://10.0.0.5:554/live") == "rtsp://10.0.0.5:554/live");
+  REQUIRE(tc::redact_url_credentials("http://host/path?mail=a@b.c") == "http://host/path?mail=a@b.c");
+  REQUIRE(tc::redact_url_credentials("webcam 0") == "webcam 0");
+  REQUIRE(tc::redact_url_credentials("") == "");
+  REQUIRE(tc::redact_url_credentials("a: \"rtsp://u:p@h/x\"\nb: http://k:q@j") ==
           "a: \"rtsp://***@h/x\"\nb: http://***@j");
 
   const std::string dir = temp_dir("redacted");
-  af::RecordingMeta m = meta();
+  tc::RecordingMeta m = meta();
   m.source = "stream rtsp://admin:hunter2@camera.local/stream";
   m.config_text = "input:\n  path: rtsp://admin:hunter2@camera.local/stream\n";
-  af::RecordingWriter writer;
+  tc::RecordingWriter writer;
   REQUIRE(writer.open(dir, m));
-  const af::Frame f = frame(0);
+  const tc::Frame f = frame(0);
   REQUIRE(writer.write(f, record_for(f, 0)));
   writer.close();
 
@@ -214,18 +240,18 @@ TEST_CASE("Replaying a recording gives the recorded frames and timestamps", "[re
   const std::string dir = temp_dir("replay");
   write_recording(dir);
 
-  af::InputConfig input;
+  tc::InputConfig input;
   input.type = "file";
   input.path = dir;
   input.loop = true;   // ignored for recordings
   input.mirror = true; // ignored: frames are stored as the pipeline saw them
-  auto source = af::make_frame_source(input);
+  auto source = tc::make_frame_source(input);
   REQUIRE(source->open());
   REQUIRE_FALSE(source->is_live());
 
   for (int i = 0; i < 5; ++i)
   {
-    af::Frame f;
+    tc::Frame f;
     REQUIRE(source->read(f));
     // Recorded spacing, counted from the first frame (the recorded clock's origin is arbitrary)
     REQUIRE(f.timestamp_s == Approx(frame(i).timestamp_s - frame(0).timestamp_s).margin(1e-9));
@@ -235,7 +261,7 @@ TEST_CASE("Replaying a recording gives the recorded frames and timestamps", "[re
     REQUIRE(px[1] > 180);
     REQUIRE(px[0] < 60);
   }
-  af::Frame extra;
+  tc::Frame extra;
   REQUIRE_FALSE(source->read(extra));
   REQUIRE(source->at_end());
 }
@@ -246,9 +272,9 @@ TEST_CASE("Recording failures are reported, not thrown", "[recording][failure]")
   {
     const std::string dir = temp_dir("no_overwrite");
     write_recording(dir);
-    af::RecordingWriter writer;
+    tc::RecordingWriter writer;
     REQUIRE_FALSE(writer.open(dir, meta()));
-    REQUIRE(af::load_recording(dir).frames.size() == 5);
+    REQUIRE(tc::load_recording(dir).frames.size() == 5);
   }
 
   SECTION("a video already in the directory is never overwritten")
@@ -258,16 +284,16 @@ TEST_CASE("Recording failures are reported, not thrown", "[recording][failure]")
     fs::create_directories(dir);
     const fs::path video = fs::path(dir) / "video.avi";
     append(video.string(), "someone else's video");
-    af::RecordingWriter writer;
+    tc::RecordingWriter writer;
     REQUIRE_FALSE(writer.open(dir, meta()));
     REQUIRE(fs::file_size(video) == 20);
-    REQUIRE_FALSE(af::is_recording_dir(dir)); // and nothing was left that looks like one
+    REQUIRE_FALSE(tc::is_recording_dir(dir)); // and nothing was left that looks like one
   }
 
   SECTION("unusable parameters")
   {
-    af::RecordingWriter writer;
-    af::RecordingMeta m = meta();
+    tc::RecordingWriter writer;
+    tc::RecordingMeta m = meta();
     m.width = 0;
     REQUIRE_FALSE(writer.open(temp_dir("bad_meta"), m));
     REQUIRE_FALSE(writer.open("", meta()));
@@ -276,26 +302,26 @@ TEST_CASE("Recording failures are reported, not thrown", "[recording][failure]")
   SECTION("a frame of the wrong size stops the recording and nothing else")
   {
     const std::string dir = temp_dir("wrong_size");
-    af::RecordingWriter writer;
+    tc::RecordingWriter writer;
     REQUIRE(writer.open(dir, meta()));
-    const af::Frame good = frame(0);
+    const tc::Frame good = frame(0);
     REQUIRE(writer.write(good, record_for(good, 0)));
 
-    af::Frame bad = frame(1);
+    tc::Frame bad = frame(1);
     cv::resize(bad.img, bad.img, cv::Size(80, 60));
     REQUIRE_FALSE(writer.write(bad, record_for(bad, 1)));
     REQUIRE_FALSE(writer.is_open());
     REQUIRE_FALSE(writer.write(good, record_for(good, 0))); // stays stopped, still no throw
 
-    REQUIRE(af::load_recording(dir).frames.size() == 1);
+    REQUIRE(tc::load_recording(dir).frames.size() == 1);
   }
 
   SECTION("writing without opening")
   {
-    af::RecordingWriter writer;
-    const af::Frame f = frame(0);
+    tc::RecordingWriter writer;
+    const tc::Frame f = frame(0);
     REQUIRE_FALSE(writer.write(f, record_for(f, 0)));
-    writer.event(af::RecordedEvent::Type::Reset);
+    writer.event(tc::RecordedEvent::Type::Reset);
     writer.close();
   }
 }
@@ -304,8 +330,8 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
 {
   SECTION("not a recording")
   {
-    REQUIRE_FALSE(af::is_recording_dir(temp_dir("missing")));
-    REQUIRE_THROWS_WITH(af::load_recording(temp_dir("missing")), ContainsSubstring("meta.json"));
+    REQUIRE_FALSE(tc::is_recording_dir(temp_dir("missing")));
+    REQUIRE_THROWS_WITH(tc::load_recording(temp_dir("missing")), ContainsSubstring("meta.json"));
   }
 
   SECTION("a last line cut short by a crash is ignored")
@@ -313,7 +339,7 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     const std::string dir = temp_dir("truncated");
     write_recording(dir);
     append((fs::path(dir) / "frames.jsonl").string(), "{\"index\": 5, \"seq\": 110, \"t\": 5.2, \"trac");
-    REQUIRE(af::load_recording(dir).frames.size() == 5);
+    REQUIRE(tc::load_recording(dir).frames.size() == 5);
   }
 
   SECTION("a complete last line with invalid content is an error, not a crash leftover")
@@ -322,13 +348,13 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     write_recording(dir);
     // Valid JSON, but not a frame: the time is missing
     append((fs::path(dir) / "frames.jsonl").string(), "{\"index\": 5, \"seq\": 110}\n");
-    REQUIRE_THROWS_WITH(af::load_recording(dir), ContainsSubstring("line 6"));
+    REQUIRE_THROWS_WITH(tc::load_recording(dir), ContainsSubstring("line 6"));
 
     const std::string dir2 = temp_dir("bad_last_event");
     write_recording(dir2);
     append((fs::path(dir2) / "events.jsonl").string(),
            "{\"index\": 4, \"type\": \"select\", \"roi\": [0, 0, -5, 10]}\n");
-    REQUIRE_THROWS_WITH(af::load_recording(dir2), ContainsSubstring("line 3"));
+    REQUIRE_THROWS_WITH(tc::load_recording(dir2), ContainsSubstring("line 3"));
   }
 
   SECTION("a malformed line in the middle is an error naming the line")
@@ -348,7 +374,7 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     std::ofstream out(frames, std::ios::trunc);
     out << first << "\nnot json\n" << rest;
     out.close();
-    REQUIRE_THROWS_WITH(af::load_recording(dir), ContainsSubstring("line 2"));
+    REQUIRE_THROWS_WITH(tc::load_recording(dir), ContainsSubstring("line 2"));
   }
 
   SECTION("a selection with an absurd region is refused")
@@ -359,7 +385,7 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     out << "{\"index\": 0, \"type\": \"select\", \"roi\": [0, 0, 2147483647, 10]}\n"
         << "{\"index\": 1, \"type\": \"reset\"}\n";
     out.close();
-    REQUIRE_THROWS_WITH(af::load_recording(dir), ContainsSubstring("line 1"));
+    REQUIRE_THROWS_WITH(tc::load_recording(dir), ContainsSubstring("line 1"));
   }
 
   SECTION("a frame size no camera has is refused")
@@ -369,7 +395,7 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     std::ofstream out(fs::path(dir) / "meta.json", std::ios::trunc);
     out << "{\"format\": 1, \"width\": 1000000, \"height\": 120, \"fps\": 25.0}\n";
     out.close();
-    REQUIRE_THROWS_WITH(af::load_recording(dir), ContainsSubstring("out of range"));
+    REQUIRE_THROWS_WITH(tc::load_recording(dir), ContainsSubstring("out of range"));
   }
 
   SECTION("an unknown format version is refused")
@@ -379,7 +405,7 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     std::ofstream out(fs::path(dir) / "meta.json", std::ios::trunc);
     out << "{\"format\": 99, \"width\": 160, \"height\": 120, \"fps\": 25.0}\n";
     out.close();
-    REQUIRE_THROWS_WITH(af::load_recording(dir), ContainsSubstring("format 99"));
+    REQUIRE_THROWS_WITH(tc::load_recording(dir), ContainsSubstring("format 99"));
   }
 
   SECTION("missing video")
@@ -387,11 +413,11 @@ TEST_CASE("Damaged recordings are rejected with a clear message", "[recording][f
     const std::string dir = temp_dir("no_video");
     write_recording(dir);
     fs::remove(fs::path(dir) / "video.avi");
-    REQUIRE_THROWS_WITH(af::load_recording(dir), ContainsSubstring("video.avi"));
+    REQUIRE_THROWS_WITH(tc::load_recording(dir), ContainsSubstring("video.avi"));
 
-    af::InputConfig input;
+    tc::InputConfig input;
     input.type = "file";
     input.path = dir;
-    REQUIRE_THROWS_AS(af::make_frame_source(input), std::runtime_error);
+    REQUIRE_THROWS_AS(tc::make_frame_source(input), std::runtime_error);
   }
 }

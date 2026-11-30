@@ -1,9 +1,9 @@
-#include "aeroforge/math.hpp"
+#include "tiercel/math.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace af
+namespace tc
 {
 
 PIDController::PIDController(const Eigen::Vector3d& kp, const Eigen::Vector3d& ki, const Eigen::Vector3d& kd,
@@ -59,4 +59,4 @@ void PIDController::reset()
   first_call_ = true;
 }
 
-} // namespace af
+} // namespace tc

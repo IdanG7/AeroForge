@@ -1,4 +1,4 @@
-#include "aeroforge/math.hpp"
+#include "tiercel/math.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -7,7 +7,7 @@ using Catch::Approx;
 
 TEST_CASE("KalmanFilter1D basic behavior", "[math]")
 {
-  af::KalmanFilter1D kf(0.01, 0.1);
+  tc::KalmanFilter1D kf(0.01, 0.1);
 
   SECTION("Initialization")
   {
@@ -40,7 +40,7 @@ TEST_CASE("KalmanFilter1D basic behavior", "[math]")
 
 TEST_CASE("KalmanFilter3D basic behavior", "[math]")
 {
-  af::KalmanFilter3D kf(0.01, 0.1);
+  tc::KalmanFilter3D kf(0.01, 0.1);
 
   SECTION("Initialization")
   {

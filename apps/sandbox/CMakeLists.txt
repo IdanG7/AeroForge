@@ -8,11 +8,11 @@ add_executable(demo_viewer
 
 target_link_libraries(demo_viewer
   PRIVATE
-    af_core
+    tc_core
 )
 
-if(AEROFORGE_WITH_IMGUI)
-  target_link_libraries(demo_viewer PRIVATE af_ui)
+if(TIERCEL_WITH_IMGUI)
+  target_link_libraries(demo_viewer PRIVATE tc_ui)
 endif()
 
 set_target_properties(demo_viewer PROPERTIES

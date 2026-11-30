@@ -1,9 +1,9 @@
 // Native multi-target tracker: Kalman prediction + multi-scale template matching + ORB
 // feature matching, fused by confidence. Runs on CPU with core OpenCV modules only.
 //
-// Moved out of apps/track/aeroforge-track.cpp so that it can be linked and tested.
+// Moved out of apps/track/tiercel-track.cpp so that it can be linked and tested.
 
-#include "aeroforge/modules.hpp"
+#include "tiercel/modules.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -15,7 +15,7 @@
 #include <opencv2/video/tracking.hpp>
 #include <spdlog/spdlog.h>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -442,7 +442,7 @@ public:
     // Log tracking start
     if (logger_)
     {
-      logger_->log_track_start(slot, af::now_seconds());
+      logger_->log_track_start(slot, tc::now_seconds());
     }
 
     return true;
@@ -840,4 +840,4 @@ std::unique_ptr<ITargetTracker> make_template_tracker(const std::string& perf_cs
   return std::make_unique<InteractiveTrackerDetector>(perf_csv_path);
 }
 
-} // namespace af
+} // namespace tc

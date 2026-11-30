@@ -1,4 +1,4 @@
-#include "aeroforge/evaluation.hpp"
+#include "tiercel/evaluation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,7 +7,7 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 
 std::map<uint64_t, GroundTruth> load_ground_truth(const std::string& path)
@@ -167,4 +167,4 @@ std::string TrackingScore::json() const
                      precision_20px, mean_center_error_px, p95_center_error_px, losses, false_when_absent);
 }
 
-} // namespace af
+} // namespace tc

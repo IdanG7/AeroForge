@@ -1,5 +1,5 @@
-#include "aeroforge/io.hpp"
-#include "aeroforge/recording.hpp"
+#include "tiercel/io.hpp"
+#include "tiercel/recording.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -8,7 +8,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -295,4 +295,4 @@ std::unique_ptr<IFrameSource> make_frame_source(const InputConfig& input)
                               "' is not supported (use webcam, file or stream)");
 }
 
-} // namespace af
+} // namespace tc

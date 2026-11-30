@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-11-29. A milestone is done when its exit checks have been run and recorded in
+Updated 2026-11-30. A milestone is done when its exit checks have been run and recorded in
 `IMPLEMENTATION_STATUS.md`, not when the code is written. Backlog item numbers refer to
 `TECHNICAL_DEBT.md`.
 
@@ -44,6 +44,29 @@ webcam and with a video file; README commands work from a fresh clone.
 
 Exit checks: tracking accuracy and loss rate reported on a fixed set of recorded clips;
 all three desktop platforms green in CI.
+
+### Stage B: people perception on a webcam (design in `plans/stage-b-perception.md`)
+
+Updated 2026-11-30. B0 to B7 are implemented and measured on still images and synthetic data,
+on Windows only; not merged, and CI has not run on the branch. Results and the list of what is
+not verified are in `IMPLEMENTATION_STATUS.md`, "Stage B".
+
+| Milestone | State |
+|-----------|-------|
+| B0 scaffolding: perception runner, config list, SHA-256, model fetch, assignment, intents guard | Implemented |
+| B1 scoring for several people and for gestures; annotate tool modes | Implemented. Annotate modes started, not used |
+| B2 person detector (YOLOX-s) | Implemented. 11 of 11 people on 7 stills; about 5 frames per second |
+| B3 multi-person tracker (native ByteTrack) | Implemented. Synthetic scenes only |
+| B4 people counter (range) | Implemented. Synthetic only; the range is wide |
+| B5 owner lock by ArUco tag | Implemented. Synthetic only |
+| B6 pose (MediaPipe, RTMPose) | Implemented. 42 of 42 arm keypoints on 7 stills with MediaPipe |
+| B7 arm gestures, keypoint replay | Implemented. Synthetic only; stretching causes false recalls |
+| B8 full chain on real annotated clips | **Not started** |
+| B9 taught gestures | **Not started** |
+| B10 voice | **Not started** |
+
+The four owner decisions were taken on 2026-11-30 (`plans/stage-b-perception.md`, "Decisions
+after B1 to B7"). Stage B connects nothing to control: gestures produce logged intents only.
 
 Stage A (recording and replay, evaluation with ground truth, `TrackerVit`) is implemented
 and verified on Windows only. Still to do for the exit checks: record and annotate real

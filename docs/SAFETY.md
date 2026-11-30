@@ -1,6 +1,6 @@
 # Safety
 
-AeroForge today is a perception and simulation tool. **It cannot move an aircraft**: the
+Tiercel today is a perception and simulation tool. **It cannot move an aircraft**: the
 only vehicle backend in the repository is a simulator, and the command gate refuses any
 backend that does not declare itself simulated.
 
@@ -14,11 +14,11 @@ Pipeline (controller)  ->  SafetyGate::evaluate  ->  IDrone::send_velocity_cmd
 ```
 
 - `Pipeline` produces an unlimited body-frame velocity command. It never talks to a vehicle.
-- `SafetyGate` (`include/aeroforge/safety.hpp`) is the only path to `send_velocity_cmd`
+- `SafetyGate` (`include/tiercel/safety.hpp`) is the only path to `send_velocity_cmd`
   in the application.
 - `IDrone::capabilities()` states what a backend is. `SafetyGate` refuses when
   `simulated` is false. There is no config key or build flag that changes this.
-- `AEROFORGE_WITH_DJI=ON` stops the CMake configure with an explanation. There is no
+- `TIERCEL_WITH_DJI=ON` stops the CMake configure with an explanation. There is no
   desktop DJI backend.
 
 ## Operator controls
@@ -56,7 +56,7 @@ command arrives for 0.5 s.
 
 ## Observation validity
 
-Every detection, pose and telemetry sample carries `af::Validity`:
+Every detection, pose and telemetry sample carries `tc::Validity`:
 `Fresh`, `Predicted`, `Stale`, `Invalid`, `Unavailable`. Only `Fresh` drives control.
 
 - The tracker marks boxes it extrapolated through an occlusion as `Predicted`.

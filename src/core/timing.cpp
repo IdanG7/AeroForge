@@ -1,8 +1,8 @@
-#include "aeroforge/core.hpp"
+#include "tiercel/core.hpp"
 
 #include <chrono>
 
-namespace af
+namespace tc
 {
 
 double now_seconds()
@@ -21,4 +21,4 @@ ScopedTimer::~ScopedTimer()
   out_ms_ = (end - start_) * 1000.0; // convert to milliseconds
 }
 
-} // namespace af
+} // namespace tc

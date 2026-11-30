@@ -1,13 +1,13 @@
-#include "aeroforge/pipeline.hpp"
+#include "tiercel/pipeline.hpp"
 
-#include "aeroforge/modules.hpp"
-#include "aeroforge/pytracking_iface.hpp"
+#include "tiercel/modules.hpp"
+#include "tiercel/pytracking_iface.hpp"
 
 #include <cmath>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -53,8 +53,8 @@ CameraIntrinsics intrinsics_from(const ModuleConfig& mod)
   return k;
 }
 
-const char* kKnownTypes = "detectors: interactive, vit, colorball, aruco, pytracking; "
-                          "trackers: kalman, norfair; estimators: size_based, ground_plane; "
+const char* kKnownTypes = "detectors: interactive, vit, colorball, aruco, pytracking, person_yolox; "
+                          "trackers: kalman, norfair, bytetrack; estimators: size_based, ground_plane; "
                           "controllers: pid_velocity";
 
 } // namespace
@@ -69,6 +69,11 @@ struct Pipeline::Impl
 
   bool have_last_frame{false};
   double last_frame_time_s{0.0};
+
+  // The detector runs on one frame in detect_every; on the others the tracker advances its
+  // tracks on prediction alone
+  int detect_every{1};
+  int frames_until_detect{0};
 
   void set_detector(std::unique_ptr<IDetector> d, const ModuleConfig& mod)
   {
@@ -129,17 +134,35 @@ struct Pipeline::Impl
     {
       set_detector(make_aruco_detector(static_cast<int>(number_or(mod, "dict_id", 0.0))), mod);
     }
+    else if (type == "person_yolox")
+    {
+      // detect_every belongs to the pipeline, which decides when the detector runs; the
+      // detector itself gets the remaining parameters
+      ModuleConfig detector_config = mod;
+      detector_config.params.erase("detect_every");
+      const double every = number_or(mod, "detect_every", 1.0);
+      if (!(every >= 1.0 && every <= 30.0) || every != std::floor(every))
+      {
+        throw std::runtime_error("parameter 'detect_every' must be a whole number from 1 to 30");
+      }
+      set_detector(make_person_yolox_detector(detector_config), mod);
+      detect_every = static_cast<int>(every);
+    }
+    else if (type == "bytetrack")
+    {
+      tracker = make_bytetrack_tracker(mod);
+    }
     else if (type == "kalman")
     {
       tracker = make_kalman_tracker(number_or(mod, "q", 0.02), number_or(mod, "r", 0.20));
     }
     else if (type == "norfair")
     {
-      tracker = make_norfair_tracker(
-          get_param<std::string>(mod.params, "socket_path", "/tmp/aeroforge_norfair.sock"),
-          static_cast<int>(number_or(mod, "timeout_ms", 500.0)),
-          get_param<bool>(mod.params, "auto_reconnect", true),
-          number_or(mod, "reconnect_max_interval_s", 10.0));
+      tracker =
+          make_norfair_tracker(get_param<std::string>(mod.params, "socket_path", "/tmp/tiercel_norfair.sock"),
+                               static_cast<int>(number_or(mod, "timeout_ms", 500.0)),
+                               get_param<bool>(mod.params, "auto_reconnect", true),
+                               number_or(mod, "reconnect_max_interval_s", 10.0));
     }
     else if (type == "size_based")
     {
@@ -184,6 +207,11 @@ Pipeline::Pipeline(const PipelineConfig& config) : impl_(std::make_unique<Impl>(
     impl_->target_tracker = t.get();
     impl_->detector = std::move(t);
   }
+  if (impl_->detect_every > 1 && !impl_->tracker)
+  {
+    throw std::runtime_error("detect_every above 1 needs a tracker (type bytetrack) to carry the "
+                             "people through the frames without a detection");
+  }
 
   spdlog::info("Pipeline: detector={}, tracker={}, estimator={}, controller={}", impl_->detector->name(),
                impl_->tracker ? impl_->tracker->name() : "none",
@@ -209,6 +237,9 @@ PipelineOutput Pipeline::step(const Frame& frame, const Telemetry& telemetry, bo
   impl_->last_frame_time_s = frame.timestamp_s;
   impl_->have_last_frame = true;
 
+  out.detector_ran = impl_->frames_until_detect == 0;
+  impl_->frames_until_detect = out.detector_ran ? impl_->detect_every - 1 : impl_->frames_until_detect - 1;
+  if (out.detector_ran)
   {
     ScopedTimer t(out.timings.detect_ms);
     out.detections = impl_->detector->detect(frame);
@@ -218,7 +249,8 @@ PipelineOutput Pipeline::step(const Frame& frame, const Telemetry& telemetry, bo
     ScopedTimer t(out.timings.track_ms);
     if (impl_->tracker && std::isfinite(dt) && dt > 0.0 && dt < 1.0)
     {
-      out.tracked = impl_->tracker->update(dt, out.detections);
+      out.tracked =
+          out.detector_ran ? impl_->tracker->update(dt, out.detections) : impl_->tracker->advance(dt);
     }
     else
     {
@@ -293,6 +325,7 @@ void Pipeline::reset()
     impl_->controller->reset();
   }
   impl_->have_last_frame = false;
+  impl_->frames_until_detect = 0;
 }
 
 const char* Pipeline::detector_name() const
@@ -315,4 +348,4 @@ bool Pipeline::has_controller() const
   return impl_->controller != nullptr;
 }
 
-} // namespace af
+} // namespace tc

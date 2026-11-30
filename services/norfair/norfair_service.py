@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Norfair tracking service for AeroForge.
+"""Norfair tracking service for Tiercel.
 
 This service runs a Unix domain socket server that receives detection data
-from the AeroForge C++ application, tracks objects using Norfair, and returns
+from the Tiercel C++ application, tracks objects using Norfair, and returns
 tracked detections.
 """
 
@@ -249,7 +249,7 @@ def setup_logging(level: str):
 
 def main():
     """Main entry point."""
-    parser = argparse.ArgumentParser(description="Norfair tracking service for AeroForge")
+    parser = argparse.ArgumentParser(description="Norfair tracking service for Tiercel")
     parser.add_argument(
         "--config",
         type=str,
@@ -273,7 +273,7 @@ def main():
     socket_config = config.get("socket", {})
     tracker_config = config.get("tracker", {})
 
-    socket_path = socket_config.get("path", "/tmp/aeroforge_norfair.sock")
+    socket_path = socket_config.get("path", "/tmp/tiercel_norfair.sock")
 
     # Create and start service
     service = NorfairService(socket_path, tracker_config)

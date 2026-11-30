@@ -1,6 +1,6 @@
-#include "aeroforge/math.hpp"
+#include "tiercel/math.hpp"
 
-namespace af
+namespace tc
 {
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -115,4 +115,4 @@ void KalmanFilter3D::update(const Eigen::Vector3d& measurement)
   P_ = (I - K * H) * P_;
 }
 
-} // namespace af
+} // namespace tc

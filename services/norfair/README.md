@@ -1,10 +1,10 @@
 # Norfair Tracking Service
 
-Python service that provides multi-object tracking for AeroForge using the [Norfair](https://github.com/tryolabs/norfair) library.
+Python service that provides multi-object tracking for Tiercel using the [Norfair](https://github.com/tryolabs/norfair) library.
 
 ## Overview
 
-This service runs as a separate process and communicates with the AeroForge C++ application via Unix domain sockets using MessagePack binary protocol. It provides robust multi-object tracking with configurable parameters.
+This service runs as a separate process and communicates with the Tiercel C++ application via Unix domain sockets using MessagePack binary protocol. It provides robust multi-object tracking with configurable parameters.
 
 ## Quick Start
 
@@ -16,7 +16,7 @@ This service runs as a separate process and communicates with the AeroForge C++ 
 The service will:
 1. Create a Python virtual environment (if needed)
 2. Install dependencies from `requirements.txt`
-3. Start the socket server on `/tmp/aeroforge_norfair.sock`
+3. Start the socket server on `/tmp/tiercel_norfair.sock`
 
 ## Configuration
 
@@ -83,23 +83,23 @@ The service uses MessagePack for efficient binary serialization.
 
 ## How It Works
 
-1. **Detection Conversion**: AeroForge detections (bbox + centroid) are converted to Norfair's point-based format using 5 points: centroid + 4 corners
+1. **Detection Conversion**: Tiercel detections (bbox + centroid) are converted to Norfair's point-based format using 5 points: centroid + 4 corners
 
 2. **Tracking**: Norfair maintains a Kalman filter for each tracked object, predicting motion and matching new detections
 
 3. **ID Assignment**: Each track receives a unique ID that persists across frames, enabling multi-object tracking
 
-4. **Result Conversion**: Tracked points are converted back to AeroForge format (bbox + centroid)
+4. **Result Conversion**: Tracked points are converted back to Tiercel format (bbox + centroid)
 
 ## Troubleshooting
 
 **Service won't start:**
 - Check Python 3.7+ is installed: `python3 --version`
-- Check permissions on socket path: `ls -l /tmp/aeroforge_norfair.sock`
+- Check permissions on socket path: `ls -l /tmp/tiercel_norfair.sock`
 
 **Connection refused from C++:**
 - Ensure service is running: `ps aux | grep norfair_service`
-- Check socket file exists: `ls -l /tmp/aeroforge_norfair.sock`
+- Check socket file exists: `ls -l /tmp/tiercel_norfair.sock`
 - Verify socket path matches in both configs
 
 **Poor tracking performance:**
@@ -134,4 +134,4 @@ The service uses MessagePack for efficient binary serialization.
 
 ## License
 
-Same as AeroForge (MIT)
+Same as Tiercel (MIT)

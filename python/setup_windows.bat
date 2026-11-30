@@ -2,7 +2,7 @@
 REM Setup script for PyTracking on Windows
 
 echo ===========================================
-echo   AeroForge PyTracking Setup (Windows)
+echo   Tiercel PyTracking Setup (Windows)
 echo ===========================================
 echo.
 

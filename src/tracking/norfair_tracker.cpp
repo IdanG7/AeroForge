@@ -1,9 +1,9 @@
-// Copyright (c) 2025 AeroForge
+// Copyright (c) 2025 Tiercel
 // SPDX-License-Identifier: MIT
 
-#include "aeroforge/ipc/msgpack_serializer.hpp"
-#include "aeroforge/ipc/socket_client.hpp"
-#include "aeroforge/modules.hpp"
+#include "tiercel/ipc/msgpack_serializer.hpp"
+#include "tiercel/ipc/socket_client.hpp"
+#include "tiercel/modules.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,7 +11,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace af
+namespace tc
 {
 namespace
 {
@@ -170,4 +170,4 @@ std::unique_ptr<ITracker> make_norfair_tracker(const std::string& socket_path, i
   return std::make_unique<NorfairTracker>(socket_path, timeout_ms, auto_reconnect, reconnect_max_interval_s);
 }
 
-} // namespace af
+} // namespace tc

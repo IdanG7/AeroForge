@@ -1,9 +1,9 @@
 // Closed-loop checks of the follow controller against the built-in kinematic simulator.
 // No aircraft, no camera: the "observation" is computed from simulator ground truth.
 
-#include "aeroforge/dji_iface.hpp"
-#include "aeroforge/math.hpp"
-#include "aeroforge/modules.hpp"
+#include "tiercel/dji_iface.hpp"
+#include "tiercel/math.hpp"
+#include "tiercel/modules.hpp"
 
 #include <algorithm>
 #include <catch2/catch_approx.hpp>
@@ -16,19 +16,19 @@ namespace
 {
 
 // Camera-frame position of a NED point seen from a level vehicle heading north
-af::Pose3D observe(const Eigen::Vector3d& target_ned, const af::Telemetry& tel, double t)
+tc::Pose3D observe(const Eigen::Vector3d& target_ned, const tc::Telemetry& tel, double t)
 {
   const Eigen::Vector3d rel = target_ned - tel.position_m; // body == NED at yaw 0
-  af::Pose3D pose;
+  tc::Pose3D pose;
   pose.position_m = Eigen::Vector3d(rel.y(), rel.z(), rel.x()); // right, down, forward
   pose.timestamp_s = t;
-  pose.validity = af::Validity::Fresh;
+  pose.validity = tc::Validity::Fresh;
   return pose;
 }
 
-std::unique_ptr<af::IController> make_controller(double max_speed = 3.0)
+std::unique_ptr<tc::IController> make_controller(double max_speed = 3.0)
 {
-  return af::make_pid_velocity_controller(Eigen::Vector3d(-3.0, 0.0, 0.0), Eigen::Vector3d(0.8, 0.8, 0.6),
+  return tc::make_pid_velocity_controller(Eigen::Vector3d(-3.0, 0.0, 0.0), Eigen::Vector3d(0.8, 0.8, 0.6),
                                           Eigen::Vector3d::Zero(), Eigen::Vector3d(0.1, 0.1, 0.08),
                                           max_speed);
 }
@@ -37,18 +37,18 @@ std::unique_ptr<af::IController> make_controller(double max_speed = 3.0)
 
 TEST_CASE("Mock drone simulator basics", "[sim]")
 {
-  auto drone = af::make_mock_drone();
+  auto drone = tc::make_mock_drone();
 
   SECTION("No telemetry and no commands while disconnected")
   {
-    REQUIRE(drone->read_telemetry().validity == af::Validity::Unavailable);
+    REQUIRE(drone->read_telemetry().validity == tc::Validity::Unavailable);
     REQUIRE_FALSE(drone->send_velocity_cmd(Eigen::Vector3d(1, 0, 0)));
   }
 
   drone->connect();
   REQUIRE(drone->capabilities().simulated);
   REQUIRE(drone->read_telemetry().simulated);
-  REQUIRE(drone->read_telemetry().validity == af::Validity::Fresh);
+  REQUIRE(drone->read_telemetry().validity == tc::Validity::Fresh);
   REQUIRE(drone->read_telemetry().altitude_m == Approx(10.0));
 
   SECTION("Non-finite commands are refused")
@@ -97,7 +97,7 @@ TEST_CASE("Mock drone simulator basics", "[sim]")
 
 TEST_CASE("PID follow controller converges in simulation", "[sim][control]")
 {
-  auto drone = af::make_mock_drone();
+  auto drone = tc::make_mock_drone();
   drone->connect();
   auto controller = make_controller();
 
@@ -113,7 +113,7 @@ TEST_CASE("PID follow controller converges in simulation", "[sim][control]")
     REQUIRE(cmd.has_value());
     REQUIRE(cmd->allFinite());
     REQUIRE(cmd->norm() <= 3.0 + 1e-9);
-    drone->send_velocity_cmd(af::body_to_ned(*cmd, tel.yaw_deg));
+    drone->send_velocity_cmd(tc::body_to_ned(*cmd, tel.yaw_deg));
     drone->step(dt);
     max_speed_seen = std::max(max_speed_seen, drone->read_telemetry().speed_mps);
   }
@@ -130,16 +130,16 @@ TEST_CASE("PID follow controller converges in simulation", "[sim][control]")
 TEST_CASE("PID follow controller input validation", "[control]")
 {
   auto controller = make_controller();
-  af::Telemetry tel;
+  tc::Telemetry tel;
 
-  af::Pose3D pose;
+  tc::Pose3D pose;
   pose.position_m = Eigen::Vector3d(0, 0, 5);
   pose.timestamp_s = 1.0;
 
   SECTION("Only fresh poses produce commands")
   {
     for (auto v :
-         {af::Validity::Predicted, af::Validity::Stale, af::Validity::Invalid, af::Validity::Unavailable})
+         {tc::Validity::Predicted, tc::Validity::Stale, tc::Validity::Invalid, tc::Validity::Unavailable})
     {
       pose.validity = v;
       REQUIRE_FALSE(controller->velocity_cmd(pose, tel).has_value());
@@ -178,8 +178,8 @@ TEST_CASE("PID follow controller input validation", "[control]")
   SECTION("Bad parameters are rejected with an exception")
   {
     const Eigen::Vector3d z = Eigen::Vector3d::Zero();
-    REQUIRE_THROWS_AS(af::make_pid_velocity_controller(z, z, z, z, 0.0), std::invalid_argument);
-    REQUIRE_THROWS_AS(af::make_pid_velocity_controller(z, Eigen::Vector3d(-1, 0, 0), z, z, 3.0),
+    REQUIRE_THROWS_AS(tc::make_pid_velocity_controller(z, z, z, z, 0.0), std::invalid_argument);
+    REQUIRE_THROWS_AS(tc::make_pid_velocity_controller(z, Eigen::Vector3d(-1, 0, 0), z, z, 3.0),
                       std::invalid_argument);
   }
 }

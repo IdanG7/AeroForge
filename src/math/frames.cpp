@@ -1,8 +1,8 @@
-#include "aeroforge/math.hpp"
+#include "tiercel/math.hpp"
 
 #include <cmath>
 
-namespace af
+namespace tc
 {
 
 Eigen::Vector3d camera_to_body(const Eigen::Vector3d& v_cam)
@@ -20,4 +20,4 @@ Eigen::Vector3d body_to_ned(const Eigen::Vector3d& v_body, double yaw_deg)
   return {c * v_body.x() - s * v_body.y(), s * v_body.x() + c * v_body.y(), v_body.z()};
 }
 
-} // namespace af
+} // namespace tc

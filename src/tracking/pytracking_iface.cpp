@@ -1,4 +1,4 @@
-#include "aeroforge/pytracking_iface.hpp"
+#include "tiercel/pytracking_iface.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -24,7 +24,7 @@
 
 using json = nlohmann::json;
 
-namespace af
+namespace tc
 {
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -805,4 +805,4 @@ std::unique_ptr<PyTrackingDetector> make_pytracking_detector(const std::string& 
   return std::make_unique<PyTrackingDetector>(wrapper_path, tracker_name, python_cmd);
 }
 
-} // namespace af
+} // namespace tc

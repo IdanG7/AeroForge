@@ -1,6 +1,6 @@
 # Tracker upgrade and product roadmap ("trained bird")
 
-Status: **proposal; stage A implemented 2026-11-29 and verified on Windows only (section 3); everything else not built**. Written 2026-11-29 from two web research passes and a
+Status: **proposal; stage A implemented 2026-11-29 and stage B (B0 to B7) implemented 2026-11-30, both verified on Windows only (section 3); everything else not built**. Written 2026-11-29 from two web research passes and a
 check of the local OpenCV build. Claims are marked **[verified]** (read from a primary
 source or checked locally), **[secondary]** (news, forum or search snippet) or
 **[unverified]** (recalled, not confirmed). Do not act on an unverified item without
@@ -99,6 +99,15 @@ synthetic and says nothing about which tracker is better on real footage. Detail
 
 ### Stage B: perception on a webcam, no drone
 
+**Stage B status (2026-11-30): B0 to B7 implemented and measured on still images and synthetic
+data, Windows only; not merged, CI has not run on the branch.** Person detector (YOLOX-s through
+`cv::dnn`), native ByteTrack-style tracker, people count range, owner lock by ArUco tag, pose
+(MediaPipe and RTMPose through `cv::dnn`) and arm gestures exist; gestures produce logged intents
+and nothing consumes them. B8 (full chain on real annotated clips), B9 (taught gestures) and B10
+(voice) are **not started**. Nothing has been run on real footage of people. Measurements, the
+not-verified list and four open owner decisions are in `docs/IMPLEMENTATION_STATUS.md` ("Stage
+B") and `plans/stage-b-perception.md`. The table below is the original design.
+
 | Feature | Approach | Open points |
 |---|---|---|
 | Person detection | YOLOX (Apache-2.0, ONNX export **[verified via listing]**). **Not** Ultralytics YOLO: AGPL-3.0 **[unverified, but widely stated]**, incompatible with our MIT licence | CPU speed on our machine; accuracy on small, distant people |
@@ -121,7 +130,7 @@ synthetic and says nothing about which tracker is better on real footage. Detail
 
 ### Stage D: the real aircraft, read-only
 
-Already on the roadmap as v0.4.0. A person flies; AeroForge only watches. This is where the
+Already on the roadmap as v0.4.0. A person flies; Tiercel only watches. This is where the
 stage B models are tested on real aerial footage, where people are small and seen from
 above. Expect to fine-tune the detector on aerial data (VisDrone is the usual set; its
 licence is non-commercial **[unverified]**).
@@ -218,6 +227,8 @@ the owner takes it, which is how people already hand-catch small drones. In simu
 can be built at any time.
 
 ## 8. Decisions needed from the owner
+
+(Stage B's own open decisions are in `plans/stage-b-perception.md`.)
 
 1. Agree the order: A (measure, TrackerVit) then B (people, owner lock, gestures on the
    webcam), then C (simulation)?

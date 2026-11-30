@@ -1,4 +1,4 @@
-"""MessagePack protocol for AeroForge ↔ Norfair communication."""
+"""MessagePack protocol for Tiercel ↔ Norfair communication."""
 
 import msgpack
 from typing import Dict, List, Any, Optional
