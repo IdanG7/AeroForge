@@ -1,12 +1,12 @@
 # Roadmap
 
-Updated 2026-11-26. A milestone is done when its exit checks have been run and recorded in
+Updated 2026-11-29. A milestone is done when its exit checks have been run and recorded in
 `IMPLEMENTATION_STATUS.md`, not when the code is written. Backlog item numbers refer to
 `TECHNICAL_DEBT.md`.
 
-The released version is still **0.1.0**. The version number in `CMakeLists.txt` has not
-been changed, because the release workflow publishes automatically when it changes
-(item 1.13).
+The released version is still **0.1.0**. Releases are published by hand: bump the version in
+`CMakeLists.txt` and `vcpkg.json`, merge to `master`, then run "Build and Release" from
+the Actions tab.
 
 ## v0.1.1 - Implementation recovery
 
@@ -14,7 +14,7 @@ Goal: a clean checkout builds, the demo tracks something, the documentation is t
 
 | Work | State |
 |------|-------|
-| Working tree compiles; tests run | Done on Windows / MSVC 2019 |
+| Working tree compiles; tests run | Done |
 | Native tracker is the default; PyTracking optional | Done |
 | Video file replay and headless mode | Done |
 | Modules reachable through headers and factories; duplicates removed | Done |
@@ -22,9 +22,9 @@ Goal: a clean checkout builds, the demo tracks something, the documentation is t
 | Safety gate, simulation-only actuation | Done |
 | Audit documents, architecture, safety, hardware research | Done |
 | Webcam and GUI checked by a person on this machine | **Open** (owner: see the checklist in `IMPLEMENTATION_STATUS.md`) |
-| CI green on Windows | **Open** (workflow rewritten, needs a push) |
-| Reproducible dependencies (0.5, 0.7) | **Open** |
-| Decide release automation (1.13), then bump to 0.1.1 | **Open**, owner decision |
+| CI green on Windows | Done (also macOS and Linux) |
+| Reproducible dependencies (0.5, 0.7) | Done (pinned vcpkg commit and baseline) |
+| Decide release automation (1.13), then bump to 0.1.1 | Decided: manual. Version bump **open**, after the GUI check |
 
 Exit checks: `ctest` green locally and in CI on Windows; a person has run the GUI with a
 webcam and with a video file; README commands work from a fresh clone.
@@ -33,17 +33,23 @@ webcam and with a video file; README commands work from a fresh clone.
 
 | Work | Backlog |
 |------|---------|
-| macOS and Linux builds verified in CI, sanitizer job green | 0.6, 2.8 |
-| Trim OpenCV features, pin vcpkg baseline | 0.7, 2.1 |
+| macOS and Linux builds verified in CI, sanitizer job green | Done |
+| Trim OpenCV features, pin vcpkg baseline | Done |
 | Camera calibration tool and calibration file; undistortion | 1.12 |
-| Recording and replay of frames + detections + telemetry | 2.11 |
+| Recording and replay of frames + detections + telemetry. **Implemented 2026-11-29, verified on Windows only** | 2.11 |
 | PyTracking: worker thread, versioned protocol, POSIX support, or removal | 1.7, 1.8, 1.9 |
-| Tracker evaluation on recorded, non-synthetic clips with ground-truth boxes | new |
+| Tracker evaluation on recorded, non-synthetic clips with ground-truth boxes. Scoring tool, annotation tool and a learned tracker (`vit`) are **implemented 2026-11-29, verified on Windows on one synthetic clip only**; no real clip has been recorded and annotated yet | new |
 | GUI: scaled video, tracking-state and log panels | 2.5, 3.4 |
-| Format the tree, turn the format check on | 2.10 |
+| Format the tree, turn the format check on | Done |
 
 Exit checks: tracking accuracy and loss rate reported on a fixed set of recorded clips;
 all three desktop platforms green in CI.
+
+Stage A (recording and replay, evaluation with ground truth, `TrackerVit`) is implemented
+and verified on Windows only. Still to do for the exit checks: record and annotate real
+clips, compare the trackers on them (the synthetic-clip numbers in
+`IMPLEMENTATION_STATUS.md` say nothing about real footage), and get CI green on macOS and
+Linux with the new code.
 
 ## v0.3.0 - Simulation and mathematical verification
 

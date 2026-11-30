@@ -9,9 +9,11 @@
 #include "aeroforge/config.hpp"
 #include "aeroforge/core.hpp"
 #include "aeroforge/dji_iface.hpp"
+#include "aeroforge/evaluation.hpp"
 #include "aeroforge/io.hpp"
 #include "aeroforge/math.hpp"
 #include "aeroforge/pipeline.hpp"
+#include "aeroforge/recording.hpp"
 #include "aeroforge/safety.hpp"
 
 #ifdef AEROFORGE_WITH_IMGUI
@@ -27,10 +29,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <opencv2/imgproc.hpp>
 #include <optional>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -50,6 +54,10 @@ struct Options
   bool headless{false};
   uint64_t max_frames{0}; // 0 = until the source ends (headless) / window closes (GUI)
   std::optional<cv::Rect> roi;
+  std::string record_dir;             // write a recording of this run here
+  bool replay_events{false};          // --input is a recording: re-apply its selections and resets
+  std::string eval_path;              // ground truth to score the tracker against
+  std::optional<double> eval_min_auc; // fail (exit 3) when the success AUC is below this
 };
 
 void print_usage(const char* prog)
@@ -58,7 +66,14 @@ void print_usage(const char* prog)
               "Usage: %s --config <file.yml> [options]\n"
               "\n"
               "  --config <path>     pipeline configuration (required)\n"
-              "  --input <video>     replay this video file instead of pipeline.input\n"
+              "  --input <path>      replay this video file or recording directory instead of\n"
+              "                      pipeline.input\n"
+              "  --record <dir>      save this run (video, per-frame results, selections) to <dir>\n"
+              "  --replay-events     with a recording as --input: repeat its target selections\n"
+              "  --eval <file>       score the tracker against this ground truth (JSON Lines);\n"
+              "                      adds an \"evaluation\" block to the report\n"
+              "  --eval-min-auc <x>  with --eval and --headless: exit with code 3 if the success AUC\n"
+              "                      is below x (a perfect tracker scores 0.952, not 1)\n"
               "  --headless          run without a window and print a JSON report\n"
               "  --roi x,y,w,h       select this region as the target on the first frame\n"
               "  --max-frames <n>    stop after n frames\n"
@@ -137,6 +152,38 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
       if (!v)
         return false;
       opt.input_override = v;
+    }
+    else if (arg == "--record")
+    {
+      const char* v = value("--record");
+      if (!v)
+        return false;
+      opt.record_dir = v;
+    }
+    else if (arg == "--replay-events")
+    {
+      opt.replay_events = true;
+    }
+    else if (arg == "--eval")
+    {
+      const char* v = value("--eval");
+      if (!v)
+        return false;
+      opt.eval_path = v;
+    }
+    else if (arg == "--eval-min-auc")
+    {
+      const char* v = value("--eval-min-auc");
+      if (!v)
+        return false;
+      char* end = nullptr;
+      const double x = std::strtod(v, &end);
+      if (end == v || *end != '\0' || !(x >= 0.0 && x <= 1.0))
+      {
+        spdlog::error("--eval-min-auc must be a number between 0 and 1, got '{}'", v);
+        return false;
+      }
+      opt.eval_min_auc = x;
     }
     else if (arg == "--report")
     {
@@ -264,6 +311,7 @@ public:
 
   void stop()
   {
+    recorder_.close();
     drone_->hold();
     drone_->disconnect();
     source_->close();
@@ -296,6 +344,7 @@ public:
 
     if (select_roi)
     {
+      recorder_.event(af::RecordedEvent::Type::Select, *select_roi);
       if (!pipeline_.select_target(*select_roi, t.frame))
       {
         spdlog::warn("Target selection {}x{} at ({}, {}) was rejected", select_roi->width, select_roi->height,
@@ -320,18 +369,34 @@ public:
 
     t.frame_age_ms = (source_->now_s() - t.frame.timestamp_s) * 1000.0;
 
+    const af::Detection* measured =
+        (!t.out.tracked.empty() && t.out.tracked.front().validity == af::Validity::Fresh)
+            ? &t.out.tracked.front()
+            : nullptr;
+    if (const auto truth = ground_truth_.find(counters_.frames); truth != ground_truth_.end())
+    {
+      evaluator_.add(truth->second, measured);
+    }
+    if (recorder_.is_open())
+    {
+      af::FrameRecord rec;
+      rec.seq = t.frame.seq;
+      rec.timestamp_s = t.frame.timestamp_s;
+      rec.tracked = t.out.tracked;
+      rec.pose = t.out.pose;
+      rec.telemetry = t.telemetry;
+      rec.cmd_ned = t.cmd_ned;
+      rec.safety_state = af::to_string(gate_.state());
+      rec.detect_ms = t.out.timings.detect_ms;
+      rec.total_ms = t.out.timings.total_ms();
+      recorder_.write(t.frame, std::move(rec));
+    }
+
     ++counters_.frames;
     if (!t.out.tracked.empty())
     {
       ++counters_.frames_with_target;
-      if (t.out.tracked.front().validity == af::Validity::Fresh)
-      {
-        ++counters_.frames_fresh_target;
-      }
-      else
-      {
-        ++counters_.frames_predicted;
-      }
+      ++(measured ? counters_.frames_fresh_target : counters_.frames_predicted);
     }
     if (t.out.pose)
     {
@@ -342,7 +407,31 @@ public:
     return true;
   }
 
-  void reset_tracking() { pipeline_.reset(); }
+  void reset_tracking()
+  {
+    recorder_.event(af::RecordedEvent::Type::Reset);
+    pipeline_.reset();
+  }
+
+  // Starts saving the run. Call it after start() (the frame size and rate come from the
+  // opened source) and before the first tick.
+  bool start_recording(const std::string& dir, const std::string& config_text)
+  {
+    af::RecordingMeta meta;
+    meta.aeroforge_version = AEROFORGE_VERSION;
+    meta.source = source_->describe();
+    const cv::Size size = source_->frame_size();
+    meta.width = size.width;
+    meta.height = size.height;
+    meta.fps = source_->nominal_fps();
+    meta.config_text = config_text;
+    return recorder_.open(dir, meta);
+  }
+
+  void set_ground_truth(std::map<uint64_t, af::GroundTruth> truth) { ground_truth_ = std::move(truth); }
+  bool has_ground_truth() const { return !ground_truth_.empty(); }
+  af::TrackingScore score() const { return evaluator_.score(); }
+  const af::RecordingWriter& recorder() const { return recorder_; }
 
   af::Pipeline& pipeline() { return pipeline_; }
   af::IFrameSource& source() { return *source_; }
@@ -357,6 +446,9 @@ private:
   std::unique_ptr<af::IFrameSource> source_;
   std::unique_ptr<af::IDrone> drone_;
   af::SafetyGate gate_;
+  af::RecordingWriter recorder_;
+  std::map<uint64_t, af::GroundTruth> ground_truth_; // by frame index; empty = no scoring
+  af::TrackingEvaluator evaluator_;
   Counters counters_;
   LatencyStats detect_ms_;
   LatencyStats total_ms_;
@@ -390,40 +482,41 @@ std::string build_report(Engine& engine, double wall_s)
 {
   const Counters& c = engine.counters();
   const double fps = wall_s > 0.0 ? static_cast<double>(c.frames) / wall_s : 0.0;
-  return fmt::format("{{\n"
-                     "  \"version\": \"{}\",\n"
-                     "  \"source\": \"{}\",\n"
-                     "  \"detector\": \"{}\",\n"
-                     "  \"frames\": {},\n"
-                     "  \"frames_with_target\": {},\n"
-                     "  \"frames_fresh_target\": {},\n"
-                     "  \"frames_predicted\": {},\n"
-                     "  \"frames_with_pose\": {},\n"
-                     "  \"commands_sent_to_simulator\": {},\n"
-                     "  \"failed_reads\": {},\n"
-                     "  \"wall_time_s\": {:.3f},\n"
-                     "  \"throughput_fps\": {:.2f},\n"
-                     "  \"detect_ms\": {},\n"
-                     "  \"pipeline_ms\": {}\n"
-                     "}}",
-                     AEROFORGE_VERSION, json_escape(engine.source().describe()),
-                     engine.pipeline().detector_name(), c.frames, c.frames_with_target, c.frames_fresh_target,
-                     c.frames_predicted, c.frames_with_pose, c.commands_sent, engine.source().failed_reads(),
-                     wall_s, fps, engine.detect_ms().json(), engine.total_ms().json());
+  return fmt::format(
+      "{{\n"
+      "  \"version\": \"{}\",\n"
+      "  \"source\": \"{}\",\n"
+      "  \"detector\": \"{}\",\n"
+      "  \"frames\": {},\n"
+      "  \"frames_with_target\": {},\n"
+      "  \"frames_fresh_target\": {},\n"
+      "  \"frames_predicted\": {},\n"
+      "  \"frames_with_pose\": {},\n"
+      "  \"commands_sent_to_simulator\": {},\n"
+      "  \"failed_reads\": {},\n"
+      "  \"wall_time_s\": {:.3f},\n"
+      "  \"throughput_fps\": {:.2f},\n"
+      "  \"detect_ms\": {},\n"
+      "  \"pipeline_ms\": {}{}\n"
+      "}}",
+      AEROFORGE_VERSION, json_escape(engine.source().describe()), engine.pipeline().detector_name(), c.frames,
+      c.frames_with_target, c.frames_fresh_target, c.frames_predicted, c.frames_with_pose, c.commands_sent,
+      engine.source().failed_reads(), wall_s, fps, engine.detect_ms().json(), engine.total_ms().json(),
+      engine.has_ground_truth() ? ",\n  \"evaluation\": " + engine.score().json() : std::string());
 }
 
 // ──────────────────────────────────────────────────────────────────────────
 // Headless front end
 // ──────────────────────────────────────────────────────────────────────────
 
-int run_headless(Engine& engine, const Options& opt)
+int run_headless(Engine& engine, const Options& opt, const std::vector<af::RecordedEvent>& events)
 {
   if (opt.roi && !engine.pipeline().target_tracker())
   {
     spdlog::warn("--roi ignored: detector {} does not take a selected region",
                  engine.pipeline().detector_name());
   }
-  if (!opt.roi && engine.pipeline().target_tracker())
+  if (!opt.roi && events.empty() && engine.pipeline().target_tracker())
   {
     spdlog::warn("No --roi given: the interactive tracker has nothing to follow");
   }
@@ -431,9 +524,25 @@ int run_headless(Engine& engine, const Options& opt)
   const double start = af::now_seconds();
   double last_frame_wall = start;
   std::optional<cv::Rect> pending_roi = opt.roi;
+  size_t next_event = 0;
 
   while (opt.max_frames == 0 || engine.counters().frames < opt.max_frames)
   {
+    // Recorded actions apply just before the frame they were recorded against
+    while (next_event < events.size() && events[next_event].index <= engine.counters().frames)
+    {
+      const af::RecordedEvent& e = events[next_event++];
+      if (e.type == af::RecordedEvent::Type::Reset)
+      {
+        engine.reset_tracking();
+        pending_roi.reset();
+      }
+      else
+      {
+        pending_roi = e.roi;
+      }
+    }
+
     Tick t;
     if (engine.tick(t, false, false, pending_roi))
     {
@@ -471,6 +580,23 @@ int run_headless(Engine& engine, const Options& opt)
   {
     spdlog::error("No frames were processed");
     return 2;
+  }
+  if (engine.has_ground_truth())
+  {
+    const af::TrackingScore score = engine.score();
+    if (score.frames_scored == 0)
+    {
+      // A score of nothing must not look like a pass
+      spdlog::error("None of the processed frames has ground truth in '{}': nothing was scored",
+                    opt.eval_path);
+      return 3;
+    }
+    if (opt.eval_min_auc && score.success_auc < *opt.eval_min_auc)
+    {
+      spdlog::error("Tracker success AUC {:.3f} is below the required {:.3f}", score.success_auc,
+                    *opt.eval_min_auc);
+      return 3;
+    }
   }
   return 0;
 }
@@ -865,15 +991,47 @@ int main(int argc, char** argv)
       config.input.path = opt.input_override;
     }
 
+    if (opt.eval_min_auc && (opt.eval_path.empty() || !opt.headless))
+    {
+      spdlog::error("--eval-min-auc needs --eval <file> and --headless");
+      return 1;
+    }
+
+    std::vector<af::RecordedEvent> events;
+    if (opt.replay_events)
+    {
+      if (!opt.headless || !af::is_recording_dir(config.input.path))
+      {
+        spdlog::error("--replay-events needs --headless and a recording directory as --input");
+        return 1;
+      }
+      events = af::load_recording(config.input.path).events;
+    }
+
     Engine engine(config);
+    if (!opt.eval_path.empty())
+    {
+      engine.set_ground_truth(af::load_ground_truth(opt.eval_path));
+    }
     if (!engine.start())
     {
       return 1;
     }
+    if (!opt.record_dir.empty())
+    {
+      std::ifstream config_file(opt.config_path);
+      std::stringstream config_text;
+      config_text << config_file.rdbuf();
+      if (!engine.start_recording(opt.record_dir, config_text.str()))
+      {
+        engine.stop();
+        return 1;
+      }
+    }
 
     if (opt.headless)
     {
-      exit_code = run_headless(engine, opt);
+      exit_code = run_headless(engine, opt, events);
     }
     else
     {

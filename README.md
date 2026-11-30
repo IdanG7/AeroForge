@@ -21,6 +21,10 @@ The honest state of every subsystem, with the evidence, is in
 - Click-and-drag target selection, tracked by a CPU tracker (Kalman prediction, template
   matching and ORB features). No GPU and no Python required.
 - Colour-blob and ArUco marker detectors.
+- Optional learned tracker (`type: vit`, OpenCV TrackerVit, CPU only, needs one model file
+  from `models/`).
+- Recording of a run to a directory, replay of it, scoring against ground-truth boxes, and a
+  small tool to draw those boxes.
 - Webcam input and video file replay with deterministic timestamps.
 - Range from apparent size or from a ground-plane intersection.
 - PID follow controller, exercised closed-loop against a kinematic simulator.
@@ -89,7 +93,7 @@ pipeline:
     device: 0
     size: { width: 1280, height: 720, fps: 30 }
   modules:
-    - { name: detector, type: interactive }          # or colorball, aruco, pytracking
+    - { name: detector, type: interactive }          # or vit, colorball, aruco, pytracking
     - { name: tracker, type: kalman, params: { q: 0.02, r: 0.20 } }   # or norfair
     - name: estimator
       type: size_based                               # or ground_plane
@@ -110,6 +114,36 @@ safety:
 
 `object_diameter_m` must be the real size of the object you track. Range from size is
 only as good as that number.
+
+## Recording, scoring and annotating
+
+Record a run (the video as the pipeline saw it, per-frame results, target selections), then
+replay it by giving the directory as `--input`:
+
+```powershell
+# Record. The directory must not already contain meta.json, video.avi, frames.jsonl or events.jsonl
+.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --config configs\track_interactive.yml --record recordings\desk1
+
+# Replay it, repeating the recorded target selections, and score the result
+.\build\win-rel\bin\RelWithDebInfo\aeroforge-track.exe --headless --config configs\track_interactive.yml --input recordings\desk1 --replay-events --eval recordings\desk1\groundtruth.jsonl --eval-min-auc 0.5
+
+# Draw the ground-truth boxes (writes <recording>\groundtruth.jsonl by default)
+.\build\win-rel\bin\RelWithDebInfo\aeroforge-annotate.exe recordings\desk1
+```
+
+A recording is `meta.json`, `video.avi` (Motion-JPEG), `frames.jsonl` and `events.jsonl`.
+Replayed timestamps keep the recorded spacing and start at 0. `--eval` adds an `evaluation`
+block to the report (mean IoU, success AUC, precision at 20 px, centre error, losses). With
+`--eval-min-auc` the process exits with code 3 when the success AUC is below the limit or
+when no frame was scored. A perfect tracker scores 0.952, not 1. Scoring is single-target.
+Annotator keys are listed at the top of `apps/annotate/aeroforge-annotate.cpp`; the tool
+shows the image 1:1, and a person has not yet used it interactively.
+
+The learned tracker is `configs/track_vit.yml` (`type: vit`). Run it from the repository
+root so that `models/object_tracking_vittrack_2023sep.onnx` is found; source, licence and
+checksum of the model are in [models/README.md](models/README.md). It was checked with
+OpenCV 4.11 only. Results so far are on one synthetic clip and say nothing about real
+footage, see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
 
 ## Norfair tracking service (optional, macOS and Linux)
 

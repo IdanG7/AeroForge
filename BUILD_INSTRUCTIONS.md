@@ -10,7 +10,7 @@
 "Not verified" means nobody has built this revision there. Please report what happens.
 
 The first configure builds every dependency from source through vcpkg. With the current
-`vcpkg.json` (OpenCV with contrib) expect 30 to 60 minutes and several GB of disk. Later
+`vcpkg.json` expect 10 to 20 minutes. Later
 builds reuse the result.
 
 ## Requirements

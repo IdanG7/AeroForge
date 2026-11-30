@@ -53,7 +53,7 @@ CameraIntrinsics intrinsics_from(const ModuleConfig& mod)
   return k;
 }
 
-const char* kKnownTypes = "detectors: interactive, colorball, aruco, pytracking; "
+const char* kKnownTypes = "detectors: interactive, vit, colorball, aruco, pytracking; "
                           "trackers: kalman, norfair; estimators: size_based, ground_plane; "
                           "controllers: pid_velocity";
 
@@ -93,6 +93,14 @@ struct Pipeline::Impl
     if (type == "interactive" || type == "template")
     {
       set_target_tracker(make_template_tracker(get_param<std::string>(mod.params, "perf_csv", "")), mod);
+    }
+    else if (type == "vit")
+    {
+      set_target_tracker(
+          make_vit_tracker(get_param<std::string>(mod.params, "model_path",
+                                                  "models/object_tracking_vittrack_2023sep.onnx"),
+                           number_or(mod, "score_threshold", 0.3)),
+          mod);
     }
     else if (type == "pytracking")
     {

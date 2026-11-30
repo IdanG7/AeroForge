@@ -1,10 +1,10 @@
 name: Build and Release
 
-# Release packaging only. Pull requests and other branches are built and tested by ci.yml;
-# running this workflow there as well doubled the CI time.
+# Release packaging, started by hand only (Actions tab > Build and Release > Run workflow).
+# Run it on master after bumping the version in CMakeLists.txt: it builds and tests on
+# Windows and macOS, then tags and publishes a release if that version has no tag yet.
+# Every push and pull request is built and tested by ci.yml.
 on:
-  push:
-    branches: [ master, main ]
   workflow_dispatch:
     inputs:
       force_release:

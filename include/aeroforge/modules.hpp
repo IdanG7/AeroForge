@@ -34,6 +34,12 @@ std::unique_ptr<IDetector> make_aruco_detector(int dict_id);
 // not empty, per-frame tracking quality is written to that CSV file.
 std::unique_ptr<ITargetTracker> make_template_tracker(const std::string& perf_csv_path = {});
 
+// Learned tracker for one user-selected region (OpenCV TrackerVit). `model_path` is the
+// VitTrack ONNX file (models/object_tracking_vittrack_2023sep.onnx). A result whose
+// confidence is below `score_threshold` counts as "not seen". Needs an OpenCV build with
+// the dnn module; without it, selecting a target fails with an error.
+std::unique_ptr<ITargetTracker> make_vit_tracker(const std::string& model_path, double score_threshold = 0.3);
+
 // ── Trackers ──────────────────────────────────────────────────────────────
 
 // Constant-velocity Kalman smoothing of the first detection's centroid.

@@ -1,12 +1,14 @@
 {
   "name": "aeroforge",
   "version-string": "0.1.0",
+  "builtin-baseline": "adf54cf279585302d29f6789b85f56a9c4b7c75b",
   "dependencies": [
     {
       "name": "opencv4",
       "default-features": false,
       "features": [
         "calib3d",
+        "dnn",
         "fs",
         "intrinsics",
         "jpeg",
