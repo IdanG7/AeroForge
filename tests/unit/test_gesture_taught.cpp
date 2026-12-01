@@ -334,6 +334,47 @@ TEST_CASE("Time that goes backwards or stops resets every hold and issues nothin
   REQUIRE(stopped.count() == 0);
 }
 
+TEST_CASE("A repeated timestamp does not let a taught gesture fire again without a release",
+          "[taught][gesture][rules][timestamps]")
+{
+  Rig rig;
+  for (int i = 0; i < 45; ++i) // issued at 1.0 s, held on to 1.467 s
+  {
+    rig.at(static_cast<double>(i) / 30.0, People{{1, fig(kWing)}}, 1);
+  }
+  rig.at(44.0 / 30.0, People{{1, fig(kWing)}}, 1); // the same time again
+  for (int i = 45; i < 165; ++i)                   // still held, for 4 s more
+  {
+    rig.at(static_cast<double>(i) / 30.0, People{{1, fig(kWing)}}, 1);
+  }
+  REQUIRE(rig.count() == 1);
+}
+
+TEST_CASE("A repeated timestamp does not end the refractory after a taught gesture",
+          "[taught][gesture][rules][timestamps]")
+{
+  // issued at 1.0 s; out of the pose from 1.2 s, released at 1.5 s; the time of the frame at
+  // 1.567 s repeated; held again from 1.6 s, due at 2.6 s, inside the refractory
+  Rig rig;
+  const auto step = [&rig](int i, const tc::Keypoints& kp)
+  { rig.at(static_cast<double>(i) / 30.0, People{{1, kp}}, 1); };
+  for (int i = 0; i < 36; ++i)
+  {
+    step(i, fig(kWing));
+  }
+  for (int i = 36; i < 48; ++i)
+  {
+    step(i, fig(kIdle));
+  }
+  step(47, fig(kIdle)); // the same time again
+  for (int i = 48; i < 150; ++i)
+  {
+    step(i, fig(kWing));
+  }
+  REQUIRE(rig.count() == 2);
+  REQUIRE(rig.intents.back().timestamp_s == Approx(3.0).margin(1e-9)); // when the refractory ends
+}
+
 TEST_CASE("reset forgets every hold, the refractory and the frame rate", "[taught][gesture][rules]")
 {
   Rig rig;

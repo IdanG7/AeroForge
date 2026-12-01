@@ -228,9 +228,11 @@ private:
 // out.owner_validity, and appends the Intents issued on this frame to out.intents.
 //
 // Rules, in the order they are applied on each frame:
-// - Time that is not finite, or not later than the previous frame, resets every hold and
-//   every pending confirm and issues nothing on that frame. The frame rate estimate survives a
-//   clock step back (it is dropped by reset() only).
+// - A time equal to the previous frame's is a frame with no new time: it is ignored (no hold
+//   advances or resets, nothing counts toward a hold, the pose share or the owner's tag, and
+//   nothing is issued). Time that is not finite, or earlier than the previous frame, resets
+//   every hold and every pending confirm and issues nothing on that frame. The frame rate
+//   estimate survives a clock step back (it is dropped by reset() only).
 // - A person's pose must be held continuously for its hold time. Frames that cannot be
 //   judged (a keypoint the pose needs is not seen, or the person is not in the frame) for at
 //   most the allowed gap (measured from the last frame that showed the pose to the next one

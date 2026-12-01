@@ -659,6 +659,10 @@ if(TIERCEL_BUILD_APPS)
   # A run with the file made above, scored on the generated windows. The gates are on the
   # evaluator's taught measures: a share of the six taught poses recognised under their own name,
   # and nothing taught issued where it should not be (bystander, recall, other gestures).
+  # false_recall is 1 and not gated: the owner's overhead stretch in the everyday segment
+  # (hands over the head on frames 2757 to 2790) issues a recall at frame 2778. That is the
+  # accepted "stretching triggers recall" behaviour (plans/stage-b-perception.md, decision 2), the
+  # safe way to be wrong; a gate on it would only pin the stretch generator.
   tc_add_exit_test(taught.run_scored
     COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/taught_replay.yml"
             --eval-gestures "${TC_SCORE_TRUTH}" --report "${TC_SCORE_REPORT}"

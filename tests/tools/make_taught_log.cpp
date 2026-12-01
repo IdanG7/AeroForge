@@ -292,7 +292,10 @@ int make_score(const std::string& log_path, const std::string& video_path, const
   owner.idle(9.0);
   owner.gesture(Activity::Recall, 2.5, tc::IntentKind::Recall);
   owner.idle(3.0);
-  // Everyday movement, none of it a gesture
+  // Everyday movement, none of it a gesture. The stretch (from 91.0 s) takes both hands overhead
+  // for about 1.1 s, longer than the 0.7 s recall hold, so it issues one recall outside every
+  // window (frame 2778): the "stretching triggers recall" behaviour the owner accepted (decision 2
+  // in plans/stage-b-perception.md). It has no window on purpose and is left in.
   owner.activity(Activity::Walk, 8.0);
   owner.activity(Activity::Wave, 5.0);
   owner.idle(2.0);

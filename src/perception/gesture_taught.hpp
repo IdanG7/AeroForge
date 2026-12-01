@@ -75,9 +75,10 @@ ModuleParams read_params(const ModuleConfig& config);
 // the Taught intents issued on this frame to out.intents.
 //
 // Rules, on each frame:
-// - Time that is not finite, or not later than the previous frame, resets every hold and every
-//   pending confirm and issues nothing on that frame. The frame rate estimate and the quiet time
-//   left after a recall survive it (reset() drops them).
+// - A time equal to the previous frame's is ignored, as in gesture_arm: nothing advances, resets,
+//   counts or is issued. Time that is not finite, or earlier than the previous frame, resets
+//   every hold and every pending confirm and issues nothing on that frame. The frame rate
+//   estimate and the quiet time left after a recall survive it (reset() drops them).
 // - Only the owner's track is looked at: a track whose owner check fails (see the owner rule in
 //   the header comment) holds nothing, and its pending confirm is cleared. That is all, as in
 //   gesture_arm: the pose it fired still has to be released before it can fire again.

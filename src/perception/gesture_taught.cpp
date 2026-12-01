@@ -480,10 +480,16 @@ struct TaughtMachine::Impl
 
   void update(double t, PerceptionOutput& out)
   {
-    if (!std::isfinite(t) || (has_time && t <= last_time_s))
+    if (has_time && t == last_time_s)
+    {
+      // A repeated time carries no new time: nothing advances, nothing resets, nothing counts,
+      // nothing is issued (as in gesture_arm)
+      return;
+    }
+    if (!std::isfinite(t) || (has_time && t < last_time_s))
     {
       // The quiet time after a recall is kept: what was left of it on the last frame is left on
-      // this one, so a repeated timestamp cannot end it early
+      // this one, so a step back in time cannot end it early
       const double quiet_left_s = has_time ? std::max(0.0, quiet_all_until_s - last_time_s) : 0.0;
       clear();
       if (std::isfinite(t))
