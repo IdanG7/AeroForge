@@ -498,6 +498,14 @@ if(TIERCEL_BUILD_APPS)
     EXIT 3 MATCH "only 4 of 5 demonstrations were kept" FORBID "source ended"
     ABSENT "${TC_TAUGHT_DIR}/store_other/cut.json"
     FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # 1080 frames are 36 s: all five captures are over (the last ends at 35 s) but the schedule
+  # ends at 37 s. A run that stops before its schedule is refused, whatever it had kept.
+  tc_add_exit_test(taught.teach_cut_in_final_rest
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --max-frames 1080 --taught-file "${TC_TAUGHT_DIR}/store_other/rest.json"
+    EXIT 3 MATCH "the schedule did not finish"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/rest.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
   # The log is 40 s long: six demonstrations do not fit, the sixth is never captured. The note
   # says the source ended, not that a frame limit was reached.
   tc_add_exit_test(taught.teach_cut_by_end_of_log
@@ -528,6 +536,14 @@ if(TIERCEL_BUILD_APPS)
   set_tests_properties(taught.usage_empty_name PROPERTIES
     FIXTURES_REQUIRED "taught_logs;taught_clean"
     PASS_REGULAR_EXPRESSION "--teach needs a gesture name"
+    FAIL_REGULAR_EXPRESSION "\"frames\"" TIMEOUT 60)
+  # An empty path is not "no --taught-file": it must not fall back to the default place
+  add_test(NAME taught.usage_empty_file
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "")
+  set_tests_properties(taught.usage_empty_file PROPERTIES
+    FIXTURES_REQUIRED "taught_logs;taught_clean"
+    PASS_REGULAR_EXPRESSION "--taught-file needs a path"
     FAIL_REGULAR_EXPRESSION "\"frames\"" TIMEOUT 60)
   tc_add_exit_test(taught.usage_file_needs_teach
     COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"

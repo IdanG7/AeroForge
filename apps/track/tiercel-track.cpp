@@ -403,6 +403,12 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
       const char* v = value("--taught-file");
       if (!v)
         return false;
+      if (*v == '\0')
+      {
+        // an empty path is not "no --taught-file": it must not fall back to the default place
+        spdlog::error("--taught-file needs a path, got an empty one");
+        return false;
+      }
       opt.taught_file = utf8_argument(argc, i, v);
       opt.teach_option_given = true;
     }
@@ -1131,10 +1137,17 @@ int run_teach(Engine& engine, const Options& opt, TeachRun& teach)
   summary.note = teach.driver->note();
   // A run that was cut short, or whose extra demonstrations ran out, has fewer demonstrations than
   // were asked for: that is refused, not saved
-  const tc::taught::TeachReport report =
+  tc::taught::TeachReport report =
       tc::taught::require_all_demonstrations(teach.session->report(), summary.kept, summary.wanted);
   if (!teach.driver->done())
   {
+    // Also when every demonstration was kept and only the last rest is missing: a run that
+    // stops before its schedule is refused, so that one rule covers every early end
+    if (report.ok)
+    {
+      report.ok = false;
+      report.refusals.push_back("the schedule did not finish");
+    }
     const bool owner_seen = teach.driver->phase() != tc::taught::SchedulePhase::WaitingForOwner;
     summary.note +=
         std::string(summary.note.empty() ? "" : "; ") +
