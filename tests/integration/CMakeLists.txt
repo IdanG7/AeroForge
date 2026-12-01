@@ -187,6 +187,10 @@ endif()
 add_executable(tc_make_people_truth ../tools/make_people_truth.cpp)
 target_link_libraries(tc_make_people_truth PRIVATE tc_core)
 
+# Synthetic keypoint logs, blank videos and truth windows for teaching a gesture (B9.6)
+add_executable(tc_make_taught_log ../tools/make_taught_log.cpp)
+target_link_libraries(tc_make_taught_log PRIVATE tc_core tc_perception)
+
 if(TIERCEL_BUILD_APPS)
   set(TC_FIXTURE_PEOPLE "${CMAKE_CURRENT_BINARY_DIR}/synthetic_people_truth.jsonl")
   set(TC_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data")
@@ -325,4 +329,266 @@ if(TIERCEL_BUILD_APPS)
     FIXTURES_REQUIRED tc_video
     PASS_REGULAR_EXPRESSION "\"evaluation_gestures\": \\{\"frames\": 90, \"duration_s\": 3\\.000, \"events\": 1"
     FAIL_REGULAR_EXPRESSION "gate failed" TIMEOUT 120)
+endif()
+
+# ──────────────────────────────────────────────────────────────────────────
+# Teaching a gesture without a window, and running with what was taught (B9.6)
+#
+# Everything is synthetic: stick figures with noise (tests/support/synthetic_pose.hpp), written
+# as a perception log and replayed by `keypoint_replay` over a blank video. Nothing here has
+# been tried on a live camera, and no taught gesture reaches control.
+# ──────────────────────────────────────────────────────────────────────────
+
+if(TIERCEL_BUILD_APPS)
+  # Checks the files the runs below leave behind (test_taught_headless.cpp)
+  add_executable(test_taught_headless test_taught_headless.cpp)
+  target_link_libraries(test_taught_headless PRIVATE tc_perception nlohmann_json::nlohmann_json
+                                                     Catch2::Catch2WithMain)
+
+  # A test of the application that must end with an exact exit code, which ctest cannot say on
+  # its own (expect_exit.cmake). COMMAND is the program and its arguments.
+  #   EXIT n        the exit code
+  #   MATCH regex   standard output and error together must match. It travels through a command
+  #                 line and a CMake list: no double quotes and no semicolons in it, and square
+  #                 brackets only in balanced pairs, as in verdict[^a-z]+ok (an unbalanced one
+  #                 would swallow what follows it)
+  #   FORBID regex  and must not match this
+  #   ABSENT path   and nothing may exist at this path afterwards
+  #   WORKING_DIRECTORY dir   where the command runs
+  function(tc_add_exit_test name)
+    cmake_parse_arguments(T "" "EXIT;MATCH;FORBID;ABSENT;WORKING_DIRECTORY"
+                          "COMMAND;FIXTURES_REQUIRED;FIXTURES_SETUP" ${ARGN})
+    string(REPLACE ";" "|" _command "${T_COMMAND}")
+    set(_args "-DCOMMAND=${_command}" "-DEXPECT_EXIT=${T_EXIT}")
+    if(T_MATCH)
+      list(APPEND _args "-DEXPECT_OUTPUT=${T_MATCH}")
+    endif()
+    if(T_FORBID)
+      list(APPEND _args "-DFORBID_OUTPUT=${T_FORBID}")
+    endif()
+    if(T_ABSENT)
+      list(APPEND _args "-DEXPECT_ABSENT=${T_ABSENT}")
+    endif()
+    if(T_WORKING_DIRECTORY)
+      list(APPEND _args "-DWORKING_DIRECTORY=${T_WORKING_DIRECTORY}")
+    endif()
+    add_test(NAME ${name}
+      COMMAND "${CMAKE_COMMAND}" ${_args} -P "${CMAKE_CURRENT_SOURCE_DIR}/expect_exit.cmake")
+    set_tests_properties(${name} PROPERTIES TIMEOUT 300)
+    if(T_FIXTURES_REQUIRED)
+      set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED "${T_FIXTURES_REQUIRED}")
+    endif()
+    if(T_FIXTURES_SETUP)
+      set_tests_properties(${name} PROPERTIES FIXTURES_SETUP "${T_FIXTURES_SETUP}")
+    endif()
+  endfunction()
+
+  set(TC_TAUGHT_DIR "${CMAKE_CURRENT_BINARY_DIR}/taught")
+  set(TC_TAUGHT_FILE "${TC_TAUGHT_DIR}/store/taught_gestures.json")
+  set(TC_SCORE_LOG "${TC_TAUGHT_DIR}/score.jsonl")
+  set(TC_SCORE_VIDEO "${TC_TAUGHT_DIR}/score.avi")
+  set(TC_SCORE_TRUTH "${TC_TAUGHT_DIR}/score_truth.jsonl")
+  set(TC_SCORE_REPORT "${TC_TAUGHT_DIR}/score_report.json")
+  set(_track "$<TARGET_FILE:tiercel-track>")
+
+  # One config per taught pose, each with its own log and video; one for the scored run. The poses
+  # of the design that teach reliably on this noise are wing_up_left and fore_cross; y_pose
+  # overlaps recall, so teaching it must be refused.
+  foreach(_pose wing_up_left fore_cross y_pose)
+    set(TC_TEACH_LOG "${TC_TAUGHT_DIR}/teach_${_pose}.jsonl")
+    set(TC_TEACH_VIDEO "${TC_TAUGHT_DIR}/teach_${_pose}.avi")
+    configure_file(configs/teach_replay.yml.in "${TC_TAUGHT_DIR}/teach_${_pose}.yml" @ONLY)
+    add_test(NAME taught.make_log_${_pose}
+      COMMAND tc_make_taught_log teach ${_pose} "${TC_TEACH_LOG}" "${TC_TEACH_VIDEO}")
+    set_tests_properties(taught.make_log_${_pose} PROPERTIES FIXTURES_SETUP taught_logs TIMEOUT 120)
+  endforeach()
+  configure_file(configs/taught_replay.yml.in "${TC_TAUGHT_DIR}/taught_replay.yml" @ONLY)
+  add_test(NAME taught.make_score_log
+    COMMAND tc_make_taught_log score "${TC_SCORE_LOG}" "${TC_SCORE_VIDEO}" "${TC_SCORE_TRUTH}")
+  set_tests_properties(taught.make_score_log PROPERTIES FIXTURES_SETUP taught_logs TIMEOUT 120)
+
+  # No file, report or store left over from an earlier run
+  add_test(NAME taught.clean
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${TC_TAUGHT_DIR}/store" "${TC_TAUGHT_DIR}/store_other"
+            "${TC_TAUGHT_DIR}/store_three" "${TC_TAUGHT_DIR}/store_report" "${TC_SCORE_REPORT}")
+  set_tests_properties(taught.clean PROPERTIES FIXTURES_SETUP taught_clean)
+
+  # Teaching: wing_up_left into a new file, fore_cross added to it, wing_up_left taught again
+  # with --teach-replace. Each step needs the one before, which is what the fixtures say.
+  tc_add_exit_test(taught.teach_wing_up_left
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_FILE}"
+    EXIT 0 MATCH "verdict[^a-z]+ok" FORBID "refused"
+    FIXTURES_REQUIRED "taught_logs;taught_clean" FIXTURES_SETUP taught_file_1)
+  tc_add_exit_test(taught.teach_fore_cross
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_fore_cross.yml"
+            --teach fore_cross --taught-file "${TC_TAUGHT_FILE}"
+    EXIT 0 MATCH "verdict[^a-z]+ok" FORBID "refused"
+    FIXTURES_REQUIRED "taught_logs;taught_file_1" FIXTURES_SETUP taught_file_2)
+  tc_add_exit_test(taught.teach_replace
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --teach-replace --taught-file "${TC_TAUGHT_FILE}"
+    EXIT 0 MATCH "verdict[^a-z]+ok" FORBID "refused"
+    FIXTURES_REQUIRED "taught_logs;taught_file_2" FIXTURES_SETUP taught_file_3)
+
+  # Three demonstrations are enough and end the run sooner (23 s of frame time)
+  tc_add_exit_test(taught.teach_three_demonstrations
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --teach-demos 3 --taught-file "${TC_TAUGHT_DIR}/store_three/t.json"
+    EXIT 0 MATCH "demonstrations_wanted[^0-9]+3[^0-9]+demonstrations_kept[^0-9]+3"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+
+  # Refusals. A name that is in the file already is refused without --teach-replace, and the file
+  # stays as it was (the Catch test below reads it afterwards).
+  tc_add_exit_test(taught.teach_name_taken
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_FILE}"
+    EXIT 1 MATCH "already in.*--teach-replace" FORBID "verdict"
+    FIXTURES_REQUIRED "taught_logs;taught_file_3")
+  # A pose that overlaps recall is refused as a gesture: exit 3, the verdict says why, no file
+  tc_add_exit_test(taught.teach_refused_gesture
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_y_pose.yml"
+            --teach y_pose --taught-file "${TC_TAUGHT_DIR}/store_other/refused.json"
+    EXIT 3 MATCH "verdict[^a-z]+refused" FORBID "saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/refused.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.teach_bad_name
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach Wing-Up --taught-file "${TC_TAUGHT_DIR}/store_other/bad.json"
+    EXIT 1 MATCH "is not allowed" FORBID "verdict"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/bad.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.teach_reserved_name
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach recall --taught-file "${TC_TAUGHT_DIR}/store_other/reserved.json"
+    EXIT 1 MATCH "built-in gesture" FORBID "verdict"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/reserved.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.teach_refuses_controller
+    COMMAND ${_track} --headless --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/teach_with_controller.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/controller.json"
+    EXIT 1 MATCH "cannot run with a controller" ABSENT "${TC_TAUGHT_DIR}/store_other/controller.json"
+    FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.teach_refuses_without_owner
+    COMMAND ${_track} --headless --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/teach_no_owner.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/no_owner.json"
+    EXIT 1 MATCH "needs an owner source" ABSENT "${TC_TAUGHT_DIR}/store_other/no_owner.json"
+    FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.teach_refuses_without_keypoints
+    COMMAND ${_track} --headless --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/teach_no_keypoints.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/no_keypoints.json"
+    EXIT 1 MATCH "needs a source of keypoints" ABSENT "${TC_TAUGHT_DIR}/store_other/no_keypoints.json"
+    FIXTURES_REQUIRED taught_clean)
+
+  # A file that cannot be written is found before the first frame, not after the whole schedule:
+  # its folder would have to be inside a regular file (a file the build made, which fails the same
+  # way for every user and system). No report is printed, so no frame was read.
+  tc_add_exit_test(taught.teach_target_cannot_be_written
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/teach_wing_up_left.yml/taught.json"
+    EXIT 1 MATCH "cannot be written" FORBID "verdict"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+
+  # A run cut short keeps fewer demonstrations than were asked for and is refused, not saved. At 30
+  # frames per second 900 frames are 30 s: four captures are over, the fifth is not. The note
+  # says the frame limit was the reason, not that the source ended.
+  tc_add_exit_test(taught.teach_cut_by_max_frames
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --max-frames 900 --taught-file "${TC_TAUGHT_DIR}/store_other/cut.json"
+    EXIT 3 MATCH "only 4 of 5 demonstrations were kept" FORBID "source ended"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/cut.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # The log is 40 s long: six demonstrations do not fit, the sixth is never captured. The note
+  # says the source ended, not that a frame limit was reached.
+  tc_add_exit_test(taught.teach_cut_by_end_of_log
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --teach-demos 6 --taught-file "${TC_TAUGHT_DIR}/store_other/short.json"
+    EXIT 3 MATCH "only 5 of 6 demonstrations were kept" FORBID "max-frames was reached"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/short.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+
+  # When the report cannot be written (its folder is inside a regular file) after the gesture was
+  # saved, the exit code is 1 as in a tracking run, and the message says the gesture was saved
+  tc_add_exit_test(taught.teach_report_cannot_be_written
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --teach-demos 3 --taught-file "${TC_TAUGHT_DIR}/store_report/t.json"
+            --report "${TC_TAUGHT_DIR}/teach_wing_up_left.yml/report.json"
+    EXIT 1 MATCH "was saved to.*the report could not be written"
+    FIXTURES_REQUIRED "taught_logs;taught_clean" FIXTURES_SETUP taught_report_failed)
+  add_test(NAME taught.report_failure_kept_the_gesture
+    COMMAND "${CMAKE_COMMAND}" -E cat "${TC_TAUGHT_DIR}/store_report/t.json")
+  set_tests_properties(taught.report_failure_kept_the_gesture PROPERTIES
+    FIXTURES_REQUIRED taught_report_failed PASS_REGULAR_EXPRESSION "wing_up_left" TIMEOUT 30)
+
+  # Usage errors, all before anything is opened
+  # An empty name is not "no --teach". The empty argument has to be written as it is here: the
+  # exit-code helper cannot pass one, so this checks the message and that nothing ran.
+  add_test(NAME taught.usage_empty_name
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach "")
+  set_tests_properties(taught.usage_empty_name PROPERTIES
+    FIXTURES_REQUIRED "taught_logs;taught_clean"
+    PASS_REGULAR_EXPRESSION "--teach needs a gesture name"
+    FAIL_REGULAR_EXPRESSION "\"frames\"" TIMEOUT 60)
+  tc_add_exit_test(taught.usage_file_needs_teach
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --taught-file "${TC_TAUGHT_DIR}/store_other/x.json"
+    EXIT 1 MATCH "need --teach" FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.usage_teach_needs_headless
+    COMMAND ${_track} --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+    EXIT 1 MATCH "--teach needs --headless" FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.usage_demos_range
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+            --teach-demos 2
+    EXIT 1 MATCH "--teach-demos must be a whole number from 3 to 20" FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.usage_no_scoring_while_teaching
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+            --eval-gestures "${TC_SCORE_TRUTH}"
+    EXIT 1 MATCH "--teach cannot be combined with" FIXTURES_REQUIRED taught_clean)
+
+  # The shipped configs, with the real models, on a clip with nobody in it. Needs the model files
+  # (cmake -P tools/fetch_models.cmake; CI fetches them first) and the repository root as the
+  # working directory, like smoke.people_chain_runs. Teaching finds no owner and refuses; the
+  # people config with taught gestures cannot start without its file, and says which one.
+  tc_add_exit_test(taught.shipped_teach_config_runs
+    COMMAND ${_track} --headless --config configs/teach_gesture.yml
+            --input "${TC_TAUGHT_DIR}/teach_wing_up_left.avi" --teach wing_up_left
+            --taught-file "${TC_TAUGHT_DIR}/store_other/shipped.json" --max-frames 20
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    EXIT 3 MATCH "keypoints were not seen on any frame" ABSENT "${TC_TAUGHT_DIR}/store_other/shipped.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.shipped_taught_config_needs_its_file
+    COMMAND ${_track} --headless --config configs/track_people_taught.yml
+            --input "${TC_TAUGHT_DIR}/teach_wing_up_left.avi" --max-frames 5
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    EXIT 1 MATCH "taught_gestures.json" FIXTURES_REQUIRED taught_logs)
+
+  # gesture_taught needs gesture_arm before it: the order rule, through the application
+  tc_add_exit_test(taught.module_needs_gesture_arm
+    COMMAND ${_track} --headless --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/taught_without_arm.yml"
+            --input "${TC_FIXTURE_VIDEO}"
+    EXIT 1 MATCH "must be listed after gesture_arm" FIXTURES_REQUIRED tc_video)
+
+  # A run with the file made above, scored on the generated windows. The gates are on the
+  # evaluator's taught measures: a share of the six taught poses recognised under their own name,
+  # and nothing taught issued where it should not be (bystander, recall, other gestures).
+  tc_add_exit_test(taught.run_scored
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/taught_replay.yml"
+            --eval-gestures "${TC_SCORE_TRUTH}" --report "${TC_SCORE_REPORT}"
+            --gate taught_recall>=0.66 --gate false_taught<=0 --gate taught_during_recall<=0
+            --gate taught_confusions<=0
+    EXIT 0 MATCH "evaluation_gestures" FORBID "gate failed"
+    FIXTURES_REQUIRED "taught_logs;taught_file_3" FIXTURES_SETUP taught_scored)
+  # The gates must be able to fail
+  tc_add_exit_test(taught.score_gate_can_fail
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/taught_replay.yml"
+            --eval-gestures "${TC_SCORE_TRUTH}" --gate false_taught>=1
+    EXIT 3 MATCH "gate failed: false_taught = 0, required >= 1"
+    FIXTURES_REQUIRED "taught_logs;taught_file_3")
+
+  target_compile_definitions(test_taught_headless PRIVATE
+    TC_TAUGHT_FILE="${TC_TAUGHT_FILE}"
+    TC_TEACH_LOG_WING="${TC_TAUGHT_DIR}/teach_wing_up_left.jsonl"
+    TC_TEACH_LOG_CROSS="${TC_TAUGHT_DIR}/teach_fore_cross.jsonl"
+    TC_SCORE_REPORT="${TC_SCORE_REPORT}")
+  catch_discover_tests(test_taught_headless PROPERTIES FIXTURES_REQUIRED taught_scored)
 endif()

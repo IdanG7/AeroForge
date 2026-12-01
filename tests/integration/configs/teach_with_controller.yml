@@ -1,0 +1,18 @@
+# Test fixture: must be refused by --teach. Teaching never runs beside a controller.
+pipeline:
+  input:
+    type: webcam
+  modules:
+    - name: detector
+      type: interactive
+    - name: controller
+      type: pid_velocity
+      params:
+        desired_offset_m: [-3.0, 0.0, 0.0]
+        kp: [0.8, 0.8, 0.6]
+        max_speed_mps: 3.0
+  perception:
+    - name: keypoints
+      type: keypoint_replay
+      params:
+        path: unused.jsonl

@@ -1,0 +1,64 @@
+# People on a webcam with the owner's taught gestures (B9.6). The same chain as
+# configs/track_people.yml, plus `gesture_taught`, which recognises the poses the owner taught
+# with configs/teach_gesture.yml and logs them as intents of kind "taught" with their name.
+# Nothing else happens: no intent reaches a controller, and a config that has a gesture module
+# and a controller is refused at startup.
+#
+# SET `file` BELOW to the taught-gestures file you made, as a full path (a relative path is
+# read from the folder you run in). The module will not start with a file that is missing or
+# damaged, or that was taught under another pose model or camera mirroring than this config has.
+# By default a taught pose is issued only within 5 s after the owner's confirm (require_confirm).
+#
+# Measured on synthetic stick figures only; nothing has been tried on a live camera.
+# The models are not in the repository: run `cmake -P tools/fetch_models.cmake` first, and run
+# from the repository root so the model paths resolve.
+pipeline:
+  input:
+    type: webcam        # webcam | file | stream
+    device: 0
+    size:
+      width: 1280
+      height: 720
+      fps: 30
+
+  modules:
+    - name: detector
+      type: person_yolox
+      params:
+        model_path: models/object_detection_yolox_2022nov.onnx
+        sha256: c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063
+        score_threshold: 0.4
+
+    - name: tracker
+      type: bytetrack
+
+  # Order matters and is checked: owner lock, pose, then gesture_arm, then gesture_taught
+  perception:
+    - name: owner
+      type: owner_aruco
+      params:
+        dict_id: 0
+        marker_id: 0
+
+    - name: pose
+      type: pose_rtmpose
+      params:
+        model: mediapipe_pose
+        model_path: models/pose_estimation_mediapipe_2023mar.onnx
+        max_people: 3
+
+    - name: gestures
+      type: gesture_arm
+
+    - name: taught
+      type: gesture_taught
+      params:
+        file: taught_gestures.json    # SET THIS to the full path of your taught file
+        # require_confirm: true       # false: a taught pose needs no confirm first
+        # hold_s: 1.0
+
+  sinks:
+    - type: hud
+      params:
+        draw_bbox: true
+        show_fps: true

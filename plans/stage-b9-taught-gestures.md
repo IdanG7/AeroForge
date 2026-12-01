@@ -2,8 +2,8 @@
 
 Status (2026-11-30): **approved by the owner on 2026-11-30, with all eleven recommendations of
 section 8 accepted and B9.0 (gesture holds at low frame rates) to be done first. B9.0 and B9.S
-(scaffolding) are built on branch `feat/stage-b-followups`; B9.1 is built (see below); B9.2
-onward is not started.**
+(scaffolding) and B9.1 to B9.5 are merged into `master` (pull requests 4 and 5); B9.6 is built
+on branch `feat/stage-b9-6-headless` (see below); B9.7 needs the owner at the camera.**
 
 B9.0 as built differs from section 2.5 in one place: the owner grace follows the frame rate
 only when three frame intervals exceed `max_gap_s` (about 20 frames per second and below),
@@ -70,6 +70,30 @@ noisy synthetic demonstrations, 5 demonstrations per session, 100 sessions per p
   another track on any frame; a session keeps at most 20 demonstrations and 60 attempts; a
   bad, reserved or duplicate name and a full file (8 gestures) are refused when the session
   is created; the separation checks run only when no tolerance exceeded its cap.
+
+**B9.6 (headless teaching in `tiercel-track`) is built on branch `feat/stage-b9-6-headless`.**
+`tiercel-track --headless --config <cfg> --teach <name> [--taught-file <path>] [--teach-demos N]
+[--teach-replace]` runs the schedule of section 3.2 on frame times, prints the report as JSON
+and writes the file only when the gesture is accepted. As built, where it differs from
+section 3.2:
+- any unusable demonstration is repeated after the planned ones (up to 3 extra), not only one
+  lost to the owner lock;
+- teaching stops as refused when no owner is seen for 60 s of frame time;
+- a run that ends with fewer demonstrations kept than asked for is refused and writes nothing
+  (the session alone would accept 3);
+- the target file is checked for writing before the first frame;
+- `--teach` needs `--headless` and cannot be combined with `--eval*`, `--gate` or
+  `--replay-events`; it is refused with a controller in the config and again if the built
+  pipeline reports one;
+- exit codes: 0 saved; 1 usage or setup error; 2 no frame processed; 3 gesture refused.
+Measured in the integration tests, on synthetic logs: teaching from a replayed log writes the
+same file as a `TeachSession` given the same frames; a scored run with `wing_up_left` and
+`fore_cross` detected 6 of 6 taught windows with 0 false taught intents, 0 confusions and 0
+taught intents during a recall. The gate in the test is `taught_recall >= 0.66`, set below
+the measured value so that a last-bit difference between platforms does not fail the build.
+The same run shows one recall outside any window during the everyday-movement segment, from
+the fixed gestures; not investigated. The shipped `configs/track_people_taught.yml` has a
+placeholder path for the taught file.
 
 **B9.3 (file load and save), B9.4 (the `gesture_taught` module) and B9.5 (scoring and
 annotation) are built on the same branch, not yet committed.**

@@ -1,0 +1,11 @@
+# Test fixture: must be refused by --teach. A pose model gives keypoints but nobody says whose
+# they are: there is no owner source before it.
+pipeline:
+  input:
+    type: webcam
+  modules:
+    - name: detector
+      type: interactive
+  perception:
+    - name: pose
+      type: pose_rtmpose

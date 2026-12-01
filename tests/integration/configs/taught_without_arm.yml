@@ -1,0 +1,17 @@
+# Test fixture: must be refused. A taught gesture has to see a recall first on the same frame, so
+# gesture_taught must be listed after gesture_arm; here there is no gesture_arm at all.
+pipeline:
+  input:
+    type: webcam
+  modules:
+    - name: detector
+      type: interactive
+  perception:
+    - name: keypoints
+      type: keypoint_replay
+      params:
+        path: unused.jsonl
+    - name: taught
+      type: gesture_taught
+      params:
+        file: unused.json

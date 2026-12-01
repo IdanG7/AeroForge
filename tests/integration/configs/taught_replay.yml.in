@@ -1,0 +1,26 @@
+# Test fixture (made by CMake from a template): the owner's taught gestures read from a
+# synthetic perception log, as intents that are logged and scored. The log has the owner and a
+# bystander; the taught file is the one the teaching tests made. Nothing here commands anything.
+pipeline:
+  input:
+    type: file
+    path: "@TC_SCORE_VIDEO@"
+  modules:
+    - name: detector
+      type: interactive
+    - name: tracker
+      type: kalman
+      params:
+        q: 0.02
+        r: 0.20
+  perception:
+    - name: keypoints
+      type: keypoint_replay
+      params:
+        path: "@TC_SCORE_LOG@"
+    - name: arms
+      type: gesture_arm
+    - name: taught
+      type: gesture_taught
+      params:
+        file: "@TC_TAUGHT_FILE@"

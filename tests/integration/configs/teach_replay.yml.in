@@ -1,0 +1,20 @@
+# Test fixture (made by CMake from a template): teach a gesture from a synthetic perception log.
+# The video is blank frames; the people come from the log, replayed by keypoint_replay, which
+# also carries the owner. No pose model, no tag, no camera.
+pipeline:
+  input:
+    type: file
+    path: "@TC_TEACH_VIDEO@"
+  modules:
+    - name: detector
+      type: interactive
+    - name: tracker
+      type: kalman
+      params:
+        q: 0.02
+        r: 0.20
+  perception:
+    - name: keypoints
+      type: keypoint_replay
+      params:
+        path: "@TC_TEACH_LOG@"

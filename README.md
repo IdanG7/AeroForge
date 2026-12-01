@@ -179,6 +179,64 @@ files. Everything so far was measured on still images and synthetic data on Wind
 has been run on real camera footage of people. See
 [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), "Stage B".
 
+## Teaching a gesture
+
+The owner can teach the system a new arm pose, such as one arm straight up, and later have it
+logged as a "taught" intent with the name given to it. **Everything about this was built and
+measured on synthetic stick figures only. Nothing has been tried on a live camera or with a
+real person, and what the real pose model makes of a person holding still is not known.** Like
+every gesture, a taught one produces a logged intent and nothing else: no intent reaches a
+controller, and `--teach` refuses to run at all in a pipeline that has one.
+
+```powershell
+cmake -P tools/fetch_models.cmake
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\teach_gesture.yml --headless --teach wing_up_left
+```
+
+Stand in view with the owner tag on you. The schedule is fixed and counted in frame time, from
+the first frame that has your keypoints: a lead of 2 s, then for each of 5 demonstrations 3 s to
+get into the pose ("3 2 1"), 2 s to hold it ("HOLD") and 2 s to relax, about 37 s in all. The
+prompts go to standard error and a JSON report to standard output. A demonstration that was not
+usable (the tag was lost, you moved) is repeated after the others, up to 3 times. A recorded
+keypoint log teaches in exactly the same way, which is how it is tested. Whether the file can be
+written is checked before the first frame, so a path that cannot be used is refused at once and
+not after the 37 s.
+
+- `--taught-file <path>` is the file to add to (UTF-8; made when it is not there). Without it the
+  file is `%LOCALAPPDATA%\Tiercel\taught_gestures.json` on Windows,
+  `~/Library/Application Support/Tiercel/taught_gestures.json` on macOS and
+  `${XDG_DATA_HOME:-~/.local/share}/tiercel/taught_gestures.json` on Linux. It holds numbers,
+  the gesture's name and the time it was made, and no images.
+- `--teach-demos <n>` (3 to 20, default 5) and `--teach-replace` (teach a name again; without it a
+  name that is in the file is refused and the file is left alone). The gesture is saved only when
+  as many demonstrations were kept as were asked for: a run that ends early (the recording runs
+  out, `--max-frames` is reached) or that has too few usable demonstrations after the repeats is
+  refused, and the report says how many were kept of how many were asked for.
+- The name is 2 to 32 characters (`a-z`, `0-9`, `_`, starting with a letter) and not `recall`,
+  `confirm`, `point_left`, `point_right`, `taught` or `unknown`.
+- The file is written only when the report's verdict is `ok` (which needs every demonstration
+  asked for to have been kept, see above). A pose that looks like recall,
+  confirm or a point, or like arms at rest, or like another taught pose, is refused with the
+  reason, and so is one that is not held the same way each time. With the synthetic noise only
+  poses far from every fixed gesture were accepted (for example one arm straight up, or the
+  forearms across the body).
+- Teaching needs a keypoint source and an owner source in the config (`owner_aruco` with
+  `pose_rtmpose`, or `keypoint_replay`, whose log carries the owner) and no controller.
+- Exit codes: 0 the gesture was saved; 1 a usage or setup error (bad arguments, a refused config
+  or name, a file that cannot be read or written), or the `--report` file could not be written (as
+  in a tracking run; the gesture may have been saved all the same, and the message says whether it
+  was); 2 no frame was processed; 3 the gesture was refused and nothing was written.
+
+To use what was taught, set `file` in `configs/track_people_taught.yml` to the taught file. The
+module refuses a file that is damaged or was taught under another pose model or camera mirroring.
+By default a taught pose counts only within 5 s after the owner's confirm. Taught windows in a
+ground-truth file for `--eval-gestures` are `{"start": 200, "end": 240, "gesture": "taught",
+"name": "wing_up_left"}`, and the metrics `taught_recall`, `false_taught`, `taught_confusions` and
+`taught_during_recall` can be used with `--gate`. The integration tests teach two poses from
+generated logs, score a run on generated windows and gate on those metrics
+(`tests/integration/CMakeLists.txt`). The design and what was measured are in
+[plans/stage-b9-taught-gestures.md](plans/stage-b9-taught-gestures.md).
+
 ## Norfair tracking service (optional, macOS and Linux)
 
 `type: norfair` sends each frame's detections to a separate Python process running
