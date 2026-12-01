@@ -16,6 +16,8 @@
 #include "tiercel/pipeline.hpp"
 #include "tiercel/recording.hpp"
 #include "tiercel/safety.hpp"
+#include "tiercel/taught_gestures.hpp"
+#include "tiercel/taught_schedule.hpp"
 
 #ifdef TIERCEL_WITH_IMGUI
 #include "tiercel/ui.hpp"
@@ -32,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <opencv2/imgproc.hpp>
 #include <optional>
 #include <set>
@@ -41,6 +44,20 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+// Only to read one argument as UTF-8, see utf8_argument()
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+// clang-format off
+#include <windows.h>
+#include <shellapi.h> // after windows.h: sorting the two would break it
+// clang-format on
+#endif
 
 namespace
 {
@@ -74,7 +91,20 @@ struct Options
   std::string eval_people_path;       // several people (and owner, count) to score against
   std::string eval_gestures_path;     // gesture windows to score intents against
   std::vector<Gate> gates;            // exit 3 when a metric of an active evaluation breaks one
+  bool teach_given{false};            // --teach was on the command line (its name is never empty then)
+  std::string teach_name;             // --teach: teach this gesture instead of tracking
+  std::string taught_file;            // --taught-file, UTF-8; empty = the default place
+  int teach_demos{tc::taught::kDefaultDemonstrations};
+  bool teach_replace{false};      // --teach-replace: the name may already be in the file
+  bool teach_option_given{false}; // any of --taught-file, --teach-demos, --teach-replace
 };
+
+// Exit codes (also in --help). 0: done, and for --teach the gesture was saved. 1: usage or setup
+// error (bad arguments, config, file, refused config), or the --report file could not be written
+// (with --teach the gesture may have been saved all the same, and the message says so). 2: no frame
+// was processed. 3: the run finished but its result fails: a score below --eval-min-auc, a broken
+// --gate, or, for --teach, a gesture that was refused (nothing is written then), which includes a
+// run that kept fewer demonstrations than --teach-demos asked for.
 
 void print_usage(const char* prog)
 {
@@ -104,11 +134,33 @@ void print_usage(const char* prog)
               "                      evaluation breaks the limit. Repeatable. An unknown metric is a\n"
               "                      usage error. Metrics are the names in the evaluation blocks\n"
               "                      (success_auc, id_switches, missed_recall, ...)\n"
+              "  --teach <name>      with --headless: teach the owner's pose <name> (2 to 32 characters:\n"
+              "                      a-z, 0-9, _, starting with a letter) instead of tracking. Follows\n"
+              "                      a fixed schedule counted in frame time from the first frame with\n"
+              "                      the owner's keypoints: 2 s lead, then for each demonstration 3 s to\n"
+              "                      get ready, 2 s hold, 2 s rest. The prompts go to standard error and\n"
+              "                      a JSON report to standard output. The file is written only when\n"
+              "                      the gesture is accepted and every demonstration asked for was\n"
+              "                      kept: a run cut short (the frames end, --max-frames) is refused.\n"
+              "                      Needs an owner and a keypoint source in the config and no\n"
+              "                      controller\n"
+              "  --taught-file <path> with --teach: the taught-gestures file to add to (UTF-8; made if\n"
+              "                      it is not there). Default: the per-user data folder\n"
+              "  --teach-demos <n>   with --teach: how many demonstrations, 3 to 20 (default 5). One\n"
+              "                      that is not usable is repeated after the others, up to 3 times;\n"
+              "                      fewer than n kept in the end is a refused gesture\n"
+              "  --teach-replace     with --teach: teach again a name that is in the file already\n"
               "  --headless          run without a window and print a JSON report\n"
               "  --roi x,y,w,h       select this region as the target on the first frame\n"
               "  --max-frames <n>    stop after n frames\n"
               "  --report <path>     headless: also write the JSON report to this file\n"
-              "  --help              show this text\n",
+              "  --help              show this text\n"
+              "\n"
+              "Exit codes: 0 done (with --teach: the gesture was saved); 1 usage or setup error, or\n"
+              "            the --report file could not be written (a taught gesture may have\n"
+              "            been saved: the message says); 2 no frame was processed; 3 the result\n"
+              "            fails (a score or --gate, or with --teach a gesture that was refused,\n"
+              "            also for fewer demonstrations than asked: nothing is written)\n",
               TIERCEL_VERSION, prog);
 }
 
@@ -194,6 +246,41 @@ const char* multi_person_tracker(const tc::PipelineConfig& config)
     }
   }
   return nullptr;
+}
+
+// Argument `index` of the command line as UTF-8, which the taught-gestures file functions take
+// for paths. On Windows argv is in the system code page, so a user folder with a name that is not
+// ASCII would arrive damaged: the argument is read again from the wide command line. Elsewhere
+// argv already is UTF-8.
+std::string utf8_argument(int argc, int index, const char* narrow)
+{
+#ifdef _WIN32
+  std::string result = narrow;
+  int count = 0;
+  wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count);
+  if (wide != nullptr)
+  {
+    if (count == argc && index < count)
+    {
+      const int size =
+          WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[index], -1, nullptr, 0, nullptr, nullptr);
+      if (size > 1)
+      {
+        std::string utf8(static_cast<size_t>(size), '\0');
+        WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[index], -1, utf8.data(), size, nullptr,
+                            nullptr);
+        utf8.resize(static_cast<size_t>(size) - 1); // the terminating null
+        result = std::move(utf8);
+      }
+    }
+    LocalFree(wide);
+  }
+  return result;
+#else
+  (void)argc;
+  (void)index;
+  return narrow;
+#endif
 }
 
 // Returns false (after printing why) when the arguments are unusable.
@@ -298,6 +385,55 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
       }
       opt.gates.push_back(std::move(gate));
     }
+    else if (arg == "--teach")
+    {
+      const char* v = value("--teach");
+      if (!v)
+        return false;
+      if (*v == '\0')
+      {
+        spdlog::error("--teach needs a gesture name, got an empty one");
+        return false;
+      }
+      opt.teach_given = true;
+      opt.teach_name = v;
+    }
+    else if (arg == "--taught-file")
+    {
+      const char* v = value("--taught-file");
+      if (!v)
+        return false;
+      if (*v == '\0')
+      {
+        // an empty path is not "no --taught-file": it must not fall back to the default place
+        spdlog::error("--taught-file needs a path, got an empty one");
+        return false;
+      }
+      opt.taught_file = utf8_argument(argc, i, v);
+      opt.teach_option_given = true;
+    }
+    else if (arg == "--teach-demos")
+    {
+      const char* v = value("--teach-demos");
+      if (!v)
+        return false;
+      char* end = nullptr;
+      const long long n = std::strtoll(v, &end, 10);
+      if (end == v || *end != '\0' || n < tc::taught::kMinDemonstrations ||
+          n > tc::taught::kMaxDemonstrations)
+      {
+        spdlog::error("--teach-demos must be a whole number from {} to {}, got '{}'",
+                      tc::taught::kMinDemonstrations, tc::taught::kMaxDemonstrations, v);
+        return false;
+      }
+      opt.teach_demos = static_cast<int>(n);
+      opt.teach_option_given = true;
+    }
+    else if (arg == "--teach-replace")
+    {
+      opt.teach_replace = true;
+      opt.teach_option_given = true;
+    }
     else if (arg == "--report")
     {
       const char* v = value("--report");
@@ -341,6 +477,33 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
   if (opt.config_path.empty())
   {
     spdlog::error("No config file specified. Use --config <path>");
+    return false;
+  }
+  if (!opt.teach_given && opt.teach_option_given)
+  {
+    spdlog::error("--taught-file, --teach-demos and --teach-replace need --teach <name>");
+    return false;
+  }
+  return true;
+}
+
+// Usage errors of --teach that need no config. Returns false after printing why.
+bool check_teach_options(const Options& opt)
+{
+  if (!opt.teach_given)
+  {
+    return true;
+  }
+  if (!opt.headless)
+  {
+    spdlog::error("--teach needs --headless: teaching in the window comes in a later version");
+    return false;
+  }
+  if (!opt.eval_path.empty() || !opt.eval_people_path.empty() || !opt.eval_gestures_path.empty() ||
+      opt.eval_min_auc || !opt.gates.empty() || opt.replay_events)
+  {
+    spdlog::error("--teach cannot be combined with --eval, --eval-people, --eval-gestures, --eval-min-auc, "
+                  "--gate or --replay-events: a teaching run scores nothing and tracks nothing");
     return false;
   }
   return true;
@@ -894,6 +1057,191 @@ int run_headless(Engine& engine, const Options& opt, const std::vector<tc::Recor
 }
 
 // ──────────────────────────────────────────────────────────────────────────
+// Teaching a gesture (--teach), headless
+// ──────────────────────────────────────────────────────────────────────────
+
+// What a teaching run needs before the first frame, so that a name, a file or a config that
+// cannot work is refused before a model is loaded or a camera is opened
+struct TeachRun
+{
+  tc::taught::TeachTarget target;
+  tc::taught::Setup setup;
+  std::unique_ptr<tc::taught::TeachSession> session;
+  std::unique_ptr<tc::taught::TeachDriver> driver;
+};
+
+// Throws (and main prints why, exit 1) for a file that cannot be read or written, a name that is
+// taken, not allowed or built in, or a file taught under another pose model or mirroring
+std::unique_ptr<TeachRun> prepare_teach(const Options& opt, const tc::PipelineConfig& config)
+{
+  auto run = std::make_unique<TeachRun>();
+  const tc::PerceptionSetup found = tc::perception_setup(config);
+  run->setup.pose_model = found.pose_model;
+  run->setup.input_mirrored = found.input_mirrored;
+  const std::string path = opt.taught_file.empty() ? tc::taught::default_taught_path() : opt.taught_file;
+  run->target = tc::taught::open_teach_target(path, opt.teach_name, opt.teach_replace, run->setup);
+  // A file that cannot be written is found now, not after the 37 s of demonstrations
+  tc::taught::check_teach_target_writable(path);
+  run->session = std::make_unique<tc::taught::TeachSession>(opt.teach_name, run->setup, run->target.existing);
+  tc::taught::ScheduleParams schedule;
+  schedule.demonstrations = opt.teach_demos;
+  run->driver = std::make_unique<tc::taught::TeachDriver>(*run->session, schedule);
+  return run;
+}
+
+// Steps the frames through the schedule, prints the prompts to standard error and the report to
+// standard output. The gesture is written only when the verdict is ok, which needs every
+// demonstration asked for to have been kept. Exit code: 0 saved; 1 saving failed, or the --report
+// file could not be written (as in a tracking run, and then too the gesture may have been saved:
+// the message says whether it was); 2 no frames; 3 the gesture was refused.
+int run_teach(Engine& engine, const Options& opt, TeachRun& teach)
+{
+  double last_frame_wall = tc::now_seconds();
+  std::string stopped; // why the frames ended before the schedule did
+  while (!teach.driver->done() && (opt.max_frames == 0 || engine.counters().frames < opt.max_frames))
+  {
+    Tick t;
+    if (engine.tick(t, false, false, std::nullopt))
+    {
+      last_frame_wall = tc::now_seconds();
+      for (const std::string& line : teach.driver->update(t.frame.timestamp_s, t.perception))
+      {
+        std::fprintf(stderr, "%s\n", line.c_str());
+      }
+      continue;
+    }
+    if (engine.source().at_end())
+    {
+      stopped = "the source ended";
+      break;
+    }
+    if (tc::now_seconds() - last_frame_wall > 5.0)
+    {
+      spdlog::error("No frames from {} for 5 s, giving up", engine.source().describe());
+      stopped = "no frame came for 5 s";
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  if (!teach.driver->done() && stopped.empty())
+  {
+    stopped = "--max-frames was reached"; // the only other way out of the loop
+  }
+
+  tc::taught::TeachSummary summary;
+  summary.name = opt.teach_name;
+  summary.file = teach.target.path;
+  summary.wanted = opt.teach_demos;
+  summary.kept = teach.session->kept_demonstrations();
+  summary.attempts = teach.driver->attempts();
+  summary.note = teach.driver->note();
+  // A run that was cut short, or whose extra demonstrations ran out, has fewer demonstrations than
+  // were asked for: that is refused, not saved
+  tc::taught::TeachReport report =
+      tc::taught::require_all_demonstrations(teach.session->report(), summary.kept, summary.wanted);
+  if (!teach.driver->done())
+  {
+    // Also when every demonstration was kept and only the last rest is missing: a run that
+    // stops before its schedule is refused, so that one rule covers every early end
+    if (report.ok)
+    {
+      report.ok = false;
+      report.refusals.push_back("the schedule did not finish");
+    }
+    const bool owner_seen = teach.driver->phase() != tc::taught::SchedulePhase::WaitingForOwner;
+    summary.note +=
+        std::string(summary.note.empty() ? "" : "; ") +
+        (owner_seen ? "the schedule did not finish" : "the owner's keypoints were not seen on any frame") +
+        " (" + stopped + ")";
+  }
+
+  bool save_failed = false;
+  if (report.ok && report.gesture && engine.counters().frames > 0)
+  {
+    try
+    {
+      tc::taught::save_teach_target(teach.target, *report.gesture);
+      summary.saved = true;
+    }
+    catch (const std::exception& e)
+    {
+      spdlog::error("{}", e.what());
+      summary.note += std::string(summary.note.empty() ? "" : "; ") + "the file was not written";
+      save_failed = true;
+    }
+  }
+
+  std::string teach_json;
+  for (const char c : tc::taught::teach_report_json(summary, report))
+  {
+    teach_json += c;
+    if (c == '\n')
+    {
+      teach_json += "  "; // inside the object below
+    }
+  }
+  const std::string text = fmt::format(
+      "{{\n  \"version\": \"{}\",\n  \"source\": \"{}\",\n  \"frames\": {},\n  \"teach\": {}\n}}",
+      TIERCEL_VERSION, json_escape(engine.source().describe()), engine.counters().frames, teach_json);
+  std::printf("%s\n", text.c_str());
+  std::fflush(stdout);
+  bool report_failed = false;
+  if (!opt.report_path.empty())
+  {
+    std::ofstream f(opt.report_path, std::ios::out | std::ios::trunc);
+    if (!f)
+    {
+      spdlog::error("Cannot write report to '{}'", opt.report_path);
+      report_failed = true;
+    }
+    else
+    {
+      f << text << "\n";
+    }
+  }
+
+  for (const std::string& line : report.refusals)
+  {
+    spdlog::error("{}", line);
+  }
+  for (const std::string& line : report.warnings)
+  {
+    spdlog::warn("{}", line);
+  }
+  if (!summary.note.empty())
+  {
+    spdlog::warn("{}", summary.note);
+  }
+  if (report_failed)
+  {
+    // Before any other verdict, as in a tracking run. The gesture is a different matter from the
+    // report: say whether it was saved.
+    if (summary.saved)
+    {
+      spdlog::error("Gesture '{}' was saved to {}, but the report could not be written to '{}'",
+                    opt.teach_name, summary.file, opt.report_path);
+    }
+    return 1;
+  }
+  if (engine.counters().frames == 0)
+  {
+    spdlog::error("No frames were processed");
+    return 2;
+  }
+  if (save_failed)
+  {
+    return 1;
+  }
+  if (!report.ok)
+  {
+    spdlog::error("Gesture '{}' was refused and nothing was written", opt.teach_name);
+    return 3;
+  }
+  spdlog::info("Gesture '{}' saved to {}", opt.teach_name, summary.file);
+  return 0;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
 // GUI front end
 // ──────────────────────────────────────────────────────────────────────────
 
@@ -1293,6 +1641,10 @@ int main(int argc, char** argv)
   int exit_code = 1;
   try
   {
+    if (!check_teach_options(opt))
+    {
+      return 1;
+    }
     tc::PipelineConfig config = tc::load_config(opt.config_path);
     if (!opt.input_override.empty())
     {
@@ -1356,7 +1708,26 @@ int main(int argc, char** argv)
       events = tc::load_recording(config.input.path).events;
     }
 
+    // Teaching reads the owner's keypoints and nothing else: a config that could command an
+    // aircraft, that has no owner or no keypoints, a name that cannot be taught and a file that
+    // cannot be added to are all refused here, before anything is loaded
+    std::unique_ptr<TeachRun> teach;
+    if (opt.teach_given)
+    {
+      if (const std::string problem = tc::taught::teach_config_problem(config); !problem.empty())
+      {
+        spdlog::error("{}", problem);
+        return 1;
+      }
+      teach = prepare_teach(opt, config);
+    }
+
     Engine engine(config);
+    if (teach && engine.pipeline().has_controller())
+    {
+      spdlog::error("--teach cannot run with a controller in the pipeline");
+      return 1;
+    }
     if (!opt.eval_path.empty())
     {
       engine.set_ground_truth(tc::load_ground_truth(opt.eval_path));
@@ -1396,7 +1767,7 @@ int main(int argc, char** argv)
 
     if (opt.headless)
     {
-      exit_code = run_headless(engine, opt, events);
+      exit_code = teach ? run_teach(engine, opt, *teach) : run_headless(engine, opt, events);
     }
     else
     {

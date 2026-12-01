@@ -40,6 +40,8 @@ target_include_directories(test_keypoint_replay PRIVATE ${CMAKE_SOURCE_DIR}/src)
 tc_add_unit_test(test_taught_features)
 target_include_directories(test_taught_features PRIVATE ${CMAKE_SOURCE_DIR}/src)
 tc_add_unit_test(test_taught_teach)
+tc_add_unit_test(test_taught_schedule)
+target_link_libraries(test_taught_schedule PRIVATE nlohmann_json::nlohmann_json)
 tc_add_unit_test(test_taught_store)
 # Reads the fixtures in tests/data/taught and edits them with nlohmann to make malformed files
 target_link_libraries(test_taught_store PRIVATE nlohmann_json::nlohmann_json)

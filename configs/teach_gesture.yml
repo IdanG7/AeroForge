@@ -1,0 +1,58 @@
+# Teach the owner a new arm pose, on the webcam, without a window (B9.6):
+#
+#   tiercel-track --config configs/teach_gesture.yml --headless --teach wing_up_left
+#                 [--taught-file <path>] [--teach-demos 5] [--teach-replace]
+#
+# Stand in view wearing the owner tag. From the first frame that has your keypoints the program
+# counts you through the demonstrations on a fixed schedule: 2 s lead, then for each one 3 s to
+# get into the pose ("3 2 1"), 2 s to HOLD it, and 2 s to relax. The prompts are printed on
+# standard error, a JSON report on standard output. The pose is written to the taught-gestures
+# file only when it is accepted (exit code 0); a pose that is refused (exit code 3) says why,
+# for example that it looks like recall, and writes nothing.
+#
+# The file is by default in the per-user data folder: %LOCALAPPDATA%\Tiercel\taught_gestures.json
+# on Windows, ~/Library/Application Support/Tiercel/ on macOS and $XDG_DATA_HOME/tiercel/ (or
+# ~/.local/share/tiercel/) on Linux. Name it explicitly with --taught-file to keep it elsewhere.
+#
+# This config has no gesture module and must never have a controller: --teach refuses a
+# pipeline with a controller, one with no pose model and one with no owner tag. It uses the same
+# camera, pose model and mirroring as configs/track_people_taught.yml, which refuses a file taught
+# under another pose model or mirroring.
+#
+# The models are not in the repository: run `cmake -P tools/fetch_models.cmake` first, and run
+# from the repository root so the model paths resolve. Measured on synthetic stick figures only;
+# nothing has been tried on a live camera. Taught gestures are logged as intents and nothing else.
+pipeline:
+  input:
+    type: webcam        # webcam | file | stream
+    device: 0
+    size:
+      width: 1280
+      height: 720
+      fps: 30
+
+  modules:
+    - name: detector
+      type: person_yolox
+      params:
+        model_path: models/object_detection_yolox_2022nov.onnx
+        sha256: c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063
+        score_threshold: 0.4
+
+    - name: tracker
+      type: bytetrack
+
+  # The owner lock before the pose model, as in configs/track_people.yml
+  perception:
+    - name: owner
+      type: owner_aruco
+      params:
+        dict_id: 0          # cv::aruco DICT_4X4_50
+        marker_id: 0        # the tag the owner wears
+
+    - name: pose
+      type: pose_rtmpose
+      params:
+        model: mediapipe_pose
+        model_path: models/pose_estimation_mediapipe_2023mar.onnx
+        max_people: 3

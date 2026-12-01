@@ -1,0 +1,10 @@
+# Test fixture: must be refused by --teach. An owner tag is found but no body keypoints are read.
+pipeline:
+  input:
+    type: webcam
+  modules:
+    - name: detector
+      type: interactive
+  perception:
+    - name: owner
+      type: owner_aruco
