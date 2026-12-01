@@ -85,7 +85,9 @@ tt::TeachReport teach_by_hand(const std::string& name, const std::string& log_pa
   return session.report();
 }
 
-const tt::TaughtGesture& gesture_named(const tt::TaughtFile& file, const std::string& name)
+// The name is a plain pointer, not a std::string reference: GCC takes a reference returned from a
+// call that was given a temporary string for one that may dangle
+const tt::TaughtGesture& gesture_named(const tt::TaughtFile& file, const char* name)
 {
   for (const tt::TaughtGesture& g : file.gestures)
   {
@@ -94,7 +96,7 @@ const tt::TaughtGesture& gesture_named(const tt::TaughtFile& file, const std::st
       return g;
     }
   }
-  throw std::runtime_error("no gesture '" + name + "' in the file");
+  throw std::runtime_error(std::string("no gesture '") + name + "' in the file");
 }
 
 // Everything but the time the gesture was made
