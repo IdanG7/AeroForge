@@ -1593,15 +1593,18 @@ int run_teach_gui(Engine& engine, const Options& opt, const tc::PipelineConfig& 
       quit = true;
       pressed_esc = true;
     }
-    if (!quit && key_discard)
+    // Once the source has ended only Esc is left: a run that ends before Enter saves nothing, as
+    // in a scripted run, even though the window stays open to show what happened
+    const bool keys_open = !quit && !source_ended;
+    if (keys_open && key_discard)
     {
       apply_key(teach, outcome, tc::taught::TeachKey::Discard);
     }
-    if (!quit && key_start)
+    if (keys_open && key_start)
     {
       apply_key(teach, outcome, tc::taught::TeachKey::Start);
     }
-    if (!quit && key_save && !apply_key(teach, outcome, tc::taught::TeachKey::Save) && outcome.saved &&
+    if (keys_open && key_save && !apply_key(teach, outcome, tc::taught::TeachKey::Save) && outcome.saved &&
         saved_at == 0.0)
     {
       saved_at = tc::now_seconds();
@@ -1633,7 +1636,8 @@ int run_teach_gui(Engine& engine, const Options& opt, const tc::PipelineConfig& 
     }
     else if (source_ended)
     {
-      ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "End of %s", engine.source().describe().c_str());
+      ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "End of %s: nothing more can be saved, Esc to quit",
+                         engine.source().describe().c_str());
     }
     ImGui::End();
     hud.end_frame();
