@@ -182,8 +182,10 @@ gesture. Left open:
 - The setup records the pose model's name only; another model file under the same name
   passes.
 - A relative taught-file path resolves against the working directory, not the config file.
-- In the fixed gestures (already in master): any repeated timestamp clears recall holds, so a
-  camera that repeats timestamps often could stop recalls.
+- In the fixed gestures: a repeated timestamp cleared recall holds, so a camera that repeats
+  timestamps often could stop recalls. Changed after measurement (`docs/TECHNICAL_DEBT.md`
+  2.43): a repeated timestamp is now a frame that is ignored, in the fixed and the taught
+  recogniser. A step back in time still clears holds.
 
 From the independent review of B9.1. Fixed: a confidence limit outside (0, 1] now makes a frame
 unjudgeable; the "too close to another taught gesture" message names the feature that sets the

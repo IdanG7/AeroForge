@@ -1189,13 +1189,15 @@ TEST_CASE("Time that goes backwards or stops resets every hold and issues nothin
     REQUIRE(rig.intents.size() == 1);
   }
 
-  SECTION("a repeated timestamp")
+  SECTION("a repeated timestamp is ignored: the hold neither advances nor resets")
   {
     Rig rig;
     rig.hold(0.6, up);
     rig.at(17.0 / 30.0, People{{1, up}}); // same time as the last frame
+    REQUIRE(rig.last_frame_intents == 0);
     rig.hold(0.2, up);
-    REQUIRE(rig.intents.empty()); // the hold was reset: 0.6 + 0.2 s would otherwise have fired
+    REQUIRE(rig.intents.size() == 1); // as if the repeated frame had not come
+    REQUIRE(rig.intents.front().timestamp_s == Approx(0.7).margin(1e-9));
   }
 
   SECTION("not finite")
@@ -1222,6 +1224,252 @@ TEST_CASE("Time that goes backwards or stops resets every hold and issues nothin
       rig.at(-48.0 + static_cast<double>(i) / 30.0, People{{1, fig(kPointLeft)}}, 1);
     }
     REQUIRE(rig.count(tc::IntentKind::PointLeft) == 0);
+  }
+}
+
+namespace
+{
+
+// What a glitch in the timestamps does to a recall: one person, idle for 1 s, then in the recall
+// pose for `pose_s`, at `fps`. Frame i is at i / fps exactly as Rig stamps it. After frame
+// `after` (an index into the pose frames, counted from 1) the glitch feeds frames of its own.
+// Returns the time of the first recall, if there is one.
+enum class Glitch
+{
+  None,
+  RepeatOnce,    // one frame more with the time of the frame before it
+  RepeatEvery,   // every frame of the pose is fed twice with the same time (`after` unused)
+  BackOneFrame,  // one frame more with the time of the frame before the last, then on as before
+  RestartAtZero, // the clip starts again from 0 s, the person still in the pose, for 3 s
+};
+
+std::optional<double> first_recall_s(double fps, double pose_s, Glitch glitch, int after = 0)
+{
+  Rig rig({}, fps);
+  const tc::Keypoints idle = fig(kIdle);
+  const tc::Keypoints up = fig(kRecall);
+  const int idle_frames = static_cast<int>(std::lround(fps));
+  const int pose_frames = static_cast<int>(std::lround(pose_s * fps));
+  const auto stamp = [fps](int i) { return static_cast<double>(i) / fps; };
+  for (int i = 0; i < idle_frames; ++i)
+  {
+    rig.at(stamp(i), People{{1, idle}});
+  }
+  for (int k = 1; k <= pose_frames; ++k)
+  {
+    const int i = idle_frames + k - 1;
+    rig.at(stamp(i), People{{1, up}});
+    if (glitch == Glitch::RepeatEvery || (glitch == Glitch::RepeatOnce && k == after))
+    {
+      rig.at(stamp(i), People{{1, up}});
+    }
+    else if (glitch == Glitch::BackOneFrame && k == after)
+    {
+      rig.at(stamp(i - 1), People{{1, up}});
+    }
+    else if (glitch == Glitch::RestartAtZero && k == after)
+    {
+      for (int j = 0; j < static_cast<int>(std::lround(3.0 * fps)); ++j)
+      {
+        rig.at(stamp(j), People{{1, up}});
+      }
+      break;
+    }
+  }
+  if (rig.intents.empty())
+  {
+    return std::nullopt;
+  }
+  REQUIRE(rig.intents.front().kind == tc::IntentKind::Recall);
+  return rig.intents.front().timestamp_s;
+}
+
+} // namespace
+
+TEST_CASE("A repeated timestamp is ignored, a backward one restarts a recall hold: what that costs",
+          "[gesture][rules][timestamps]")
+{
+  // A frame that only repeats the time is ignored; a frame whose time is earlier than the last
+  // one clears every hold (gesture_arm.hpp, the first rule).
+  SECTION("no glitch: the recall comes 0.7 s into the pose, at 30 and at 5 frames per second")
+  {
+    REQUIRE(first_recall_s(30.0, 1.0, Glitch::None) == Approx(1.7).margin(1e-9));
+    REQUIRE(first_recall_s(5.0, 1.0, Glitch::None) == Approx(1.8).margin(1e-9));
+  }
+
+  SECTION("one repeat half way through a 1 s recall: no cost")
+  {
+    REQUIRE(first_recall_s(30.0, 1.0, Glitch::RepeatOnce, 15) == Approx(1.7).margin(1e-9));
+    REQUIRE(first_recall_s(5.0, 1.0, Glitch::RepeatOnce, 3) == Approx(1.8).margin(1e-9));
+  }
+
+  SECTION("one repeat in a pose held 3 s: no cost")
+  {
+    REQUIRE(first_recall_s(30.0, 3.0, Glitch::RepeatOnce, 16) == Approx(1.7).margin(1e-9));
+    REQUIRE(first_recall_s(5.0, 3.0, Glitch::RepeatOnce, 3) == Approx(1.8).margin(1e-9));
+  }
+
+  SECTION("every frame fed twice with the same time: no cost")
+  {
+    REQUIRE(first_recall_s(30.0, 3.0, Glitch::RepeatEvery) == Approx(1.7).margin(1e-9));
+    REQUIRE(first_recall_s(5.0, 3.0, Glitch::RepeatEvery) == Approx(1.8).margin(1e-9));
+  }
+
+  SECTION("a step back of one frame restarts the hold")
+  {
+    REQUIRE(first_recall_s(30.0, 3.0, Glitch::BackOneFrame, 16) == Approx(46.0 / 30.0 + 0.7).margin(1e-9));
+    REQUIRE(first_recall_s(5.0, 3.0, Glitch::BackOneFrame, 3) == Approx(2.4).margin(1e-9));
+  }
+
+  SECTION("a clip that starts again from 0 s: the hold starts again on its second frame")
+  {
+    // 0.5 s into the pose the time goes back to 0 s; the frame at 0 s clears, the hold starts at
+    // the next one and the recall is 0.7 s after that
+    REQUIRE(first_recall_s(30.0, 3.0, Glitch::RestartAtZero, 16) == Approx(1.0 / 30.0 + 0.7).margin(1e-9));
+    REQUIRE(first_recall_s(5.0, 3.0, Glitch::RestartAtZero, 3) == Approx(0.2 + 0.8).margin(1e-9));
+  }
+}
+
+TEST_CASE("A repeated timestamp does not let the owner confirm again without a release",
+          "[gesture][rules][timestamps][owner]")
+{
+  Rig rig;
+  for (int i = 0; i < 45; ++i) // confirm issued at 1.0 s (frame 30), held on to 1.467 s
+  {
+    rig.at(static_cast<double>(i) / 30.0, People{{1, fig(kConfirm)}}, 1);
+  }
+  rig.at(44.0 / 30.0, People{{1, fig(kConfirm)}}, 1); // the same time again
+  for (int i = 45; i < 165; ++i)                      // still held, for 4 s more
+  {
+    rig.at(static_cast<double>(i) / 30.0, People{{1, fig(kConfirm)}}, 1);
+  }
+  REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
+}
+
+TEST_CASE("A repeated timestamp does not end the refractory after a confirm",
+          "[gesture][rules][timestamps][owner]")
+{
+  // confirm at 1.0 s; out of the pose from 1.2 s, released at 1.5 s; the time of the frame at
+  // 1.567 s repeated; the confirm held again from 1.6 s is due at 2.6 s, inside the refractory
+  Rig rig;
+  const auto step = [&rig](int i, const tc::Keypoints& kp)
+  { rig.at(static_cast<double>(i) / 30.0, People{{1, kp}}, 1); };
+  for (int i = 0; i < 36; ++i)
+  {
+    step(i, fig(kConfirm));
+  }
+  for (int i = 36; i < 48; ++i)
+  {
+    step(i, fig(kIdle));
+  }
+  step(47, fig(kIdle)); // the same time again
+  for (int i = 48; i < 150; ++i)
+  {
+    step(i, fig(kConfirm));
+  }
+  REQUIRE(rig.count(tc::IntentKind::Confirm) == 2);
+  REQUIRE(rig.intents.back().timestamp_s == Approx(3.0).margin(1e-9)); // when the refractory ends
+}
+
+TEST_CASE("A repeated timestamp does not end the refractory after a point",
+          "[gesture][rules][timestamps][owner]")
+{
+  // confirm at 1.0 s, point left held from 1.2 s and issued when the refractory ends at 3.0 s;
+  // the time of the frame at 3.167 s repeated; a confirm held from 3.2 s is due at 4.2 s, inside
+  // the refractory that the point began
+  Rig rig;
+  const auto step = [&rig](int i, const tc::Keypoints& kp)
+  { rig.at(static_cast<double>(i) / 30.0, People{{1, kp}}, 1); };
+  for (int i = 0; i < 36; ++i)
+  {
+    step(i, fig(kConfirm));
+  }
+  for (int i = 36; i < 96; ++i)
+  {
+    step(i, fig(kPointLeft));
+  }
+  REQUIRE(rig.count(tc::IntentKind::PointLeft) == 1);
+  REQUIRE(rig.intents.back().timestamp_s == Approx(3.0).margin(1e-9));
+  step(95, fig(kPointLeft)); // the same time again
+  for (int i = 96; i < 180; ++i)
+  {
+    step(i, fig(kConfirm));
+  }
+  REQUIRE(rig.count(tc::IntentKind::Confirm) == 2);
+  REQUIRE(rig.intents.back().timestamp_s == Approx(5.0).margin(1e-9));
+}
+
+TEST_CASE("A repeated timestamp in a recall held on does not issue a second recall, a release still does",
+          "[gesture][rules][timestamps]")
+{
+  Rig rig;
+  const auto step = [&rig](int i, const tc::Keypoints& kp)
+  { rig.at(static_cast<double>(i) / 30.0, People{{1, kp}}); };
+  for (int i = 0; i < 45; ++i) // recall at 0.7 s, held on to 1.467 s
+  {
+    step(i, fig(kRecall));
+  }
+  step(44, fig(kRecall)); // the same time again
+  for (int i = 45; i < 120; ++i)
+  {
+    step(i, fig(kRecall));
+  }
+  REQUIRE(rig.count(tc::IntentKind::Recall) == 1);
+  // released (0.5 s out of the pose) and raised again: a recall 0.7 s into the new hold
+  for (int i = 120; i < 135; ++i)
+  {
+    step(i, fig(kIdle));
+  }
+  for (int i = 135; i < 165; ++i)
+  {
+    step(i, fig(kRecall));
+  }
+  REQUIRE(rig.count(tc::IntentKind::Recall) == 2);
+  REQUIRE(rig.intents.back().timestamp_s == Approx(156.0 / 30.0).margin(1e-9));
+}
+
+TEST_CASE("A repeated frame counts toward nothing: not the pose share, not the owner's tag",
+          "[gesture][rules][timestamps][owner]")
+{
+  SECTION("the pose on 3 frames of every 4 is below the 80% share, even with each of them repeated")
+  {
+    Rig rig;
+    for (int i = 0; i < 150; ++i)
+    {
+      const double t = static_cast<double>(i) / 30.0;
+      const bool in_pose = i % 4 != 3;
+      rig.at(t, People{{1, fig(in_pose ? kConfirm : kIdle)}}, 1);
+      if (in_pose)
+      {
+        rig.at(t, People{{1, fig(kConfirm)}}, 1); // counted twice, 6 of 7 would pass
+      }
+    }
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 0);
+  }
+
+  SECTION("the tag seen only on repeated frames is never seen")
+  {
+    Rig rig;
+    for (int i = 0; i < 90; ++i)
+    {
+      const double t = static_cast<double>(i) / 30.0;
+      rig.at(t, People{{1, fig(kConfirm)}}, std::nullopt);
+      rig.at(t, People{{1, fig(kConfirm)}}, 1);
+    }
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 0);
+  }
+
+  SECTION("every frame fed twice: the confirm comes when it would without the repeats")
+  {
+    Rig rig;
+    for (int i = 0; i < 60; ++i)
+    {
+      const double t = static_cast<double>(i) / 30.0;
+      rig.at(t, People{{1, fig(kConfirm)}}, 1);
+      rig.at(t, People{{1, fig(kConfirm)}}, 1);
+    }
+    REQUIRE(rig.count(tc::IntentKind::Confirm) == 1);
+    REQUIRE(rig.intents.front().timestamp_s == Approx(1.0).margin(1e-9));
   }
 }
 

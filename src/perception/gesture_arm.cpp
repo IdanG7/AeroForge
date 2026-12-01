@@ -789,7 +789,13 @@ struct GestureStateMachine::Impl
 
   void update(double t, PerceptionOutput& out)
   {
-    if (!std::isfinite(t) || (has_time && t <= last_time_s))
+    if (has_time && t == last_time_s)
+    {
+      // A repeated time carries no new time: nothing advances, nothing resets, nothing counts
+      // (no hold, no pose share, no frame for the owner's tag), nothing is issued
+      return;
+    }
+    if (!std::isfinite(t) || (has_time && t < last_time_s))
     {
       clear();
       if (std::isfinite(t))
