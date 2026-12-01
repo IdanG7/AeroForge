@@ -17,6 +17,8 @@
 #include "tiercel/recording.hpp"
 #include "tiercel/safety.hpp"
 #include "tiercel/taught_gestures.hpp"
+#include "tiercel/taught_live.hpp"
+#include "tiercel/taught_overlay.hpp"
 #include "tiercel/taught_schedule.hpp"
 
 #ifdef TIERCEL_WITH_IMGUI
@@ -96,7 +98,9 @@ struct Options
   std::string taught_file;            // --taught-file, UTF-8; empty = the default place
   int teach_demos{tc::taught::kDefaultDemonstrations};
   bool teach_replace{false};      // --teach-replace: the name may already be in the file
-  bool teach_option_given{false}; // any of --taught-file, --teach-demos, --teach-replace
+  bool teach_option_given{false}; // any of --taught-file, --teach-demos, --teach-replace, --teach-keys
+  bool teach_keys_given{false};   // --teach-keys: the keys of a person at the window, written down
+  std::vector<tc::taught::ScriptedKey> teach_keys; // ... parsed
 };
 
 // Exit codes (also in --help). 0: done, and for --teach the gesture was saved. 1: usage or setup
@@ -104,7 +108,10 @@ struct Options
 // (with --teach the gesture may have been saved all the same, and the message says so). 2: no frame
 // was processed. 3: the run finished but its result fails: a score below --eval-min-auc, a broken
 // --gate, or, for --teach, a gesture that was refused (nothing is written then), which includes a
-// run that kept fewer demonstrations than --teach-demos asked for.
+// run that kept fewer demonstrations than --teach-demos asked for. A run in the window (or with
+// --teach-keys) that was quit with Esc, or whose window was closed, or whose frames ended, before
+// Enter saved the gesture also exits with 3, and says that teaching was quit (or ended) before
+// saving and that nothing was written, not that the gesture was refused.
 
 void print_usage(const char* prog)
 {
@@ -134,22 +141,36 @@ void print_usage(const char* prog)
               "                      evaluation breaks the limit. Repeatable. An unknown metric is a\n"
               "                      usage error. Metrics are the names in the evaluation blocks\n"
               "                      (success_auc, id_switches, missed_recall, ...)\n"
-              "  --teach <name>      with --headless: teach the owner's pose <name> (2 to 32 characters:\n"
-              "                      a-z, 0-9, _, starting with a letter) instead of tracking. Follows\n"
-              "                      a fixed schedule counted in frame time from the first frame with\n"
-              "                      the owner's keypoints: 2 s lead, then for each demonstration 3 s to\n"
-              "                      get ready, 2 s hold, 2 s rest. The prompts go to standard error and\n"
-              "                      a JSON report to standard output. The file is written only when\n"
-              "                      the gesture is accepted and every demonstration asked for was\n"
-              "                      kept: a run cut short (the frames end, --max-frames) is refused.\n"
-              "                      Needs an owner and a keypoint source in the config and no\n"
-              "                      controller\n"
+              "  --teach <name>      teach the owner's pose <name> (2 to 32 characters: a-z, 0-9, _,\n"
+              "                      starting with a letter) instead of tracking. Needs an owner and a\n"
+              "                      keypoint source in the config and no controller. The prompts go to\n"
+              "                      standard error and a JSON report to standard output when it ends.\n"
+              "                      With --headless it follows a fixed schedule counted in frame time\n"
+              "                      from the first frame with the owner's keypoints: 2 s lead, then\n"
+              "                      for each demonstration 3 s to get ready, 2 s hold, 2 s rest. The\n"
+              "                      file is written only when the gesture is accepted and every\n"
+              "                      demonstration asked for was kept: a run cut short (the frames\n"
+              "                      end, --max-frames) is refused. Without --headless it opens the\n"
+              "                      window, with large text on the picture, and you give the keys:\n"
+              "                      T starts the next demonstration (3 s to get ready, 2 s hold, then\n"
+              "                      it waits), Backspace throws away the last one (or stops the one\n"
+              "                      that is running), Enter saves (only when every demonstration is\n"
+              "                      kept and the verdict is ok), Esc quits and writes nothing. The\n"
+              "                      window mode has not been tried on a live camera. A demonstration\n"
+              "                      thrown away is still in the report, flagged \"discarded\"\n"
               "  --taught-file <path> with --teach: the taught-gestures file to add to (UTF-8; made if\n"
               "                      it is not there). Default: the per-user data folder\n"
               "  --teach-demos <n>   with --teach: how many demonstrations, 3 to 20 (default 5). One\n"
               "                      that is not usable is repeated after the others, up to 3 times;\n"
               "                      fewer than n kept in the end is a refused gesture\n"
               "  --teach-replace     with --teach: teach again a name that is in the file already\n"
+              "  --teach-keys <script> TEST AID, with --teach and --headless: run the window's logic\n"
+              "                      without a window, with these keys instead of a person's:\n"
+              "                      \"<time>:<key>,...\", the time in seconds of frame time and the key\n"
+              "                      T, Backspace, Enter or Esc, for example \"2:T,9:T,36:Enter\". A key\n"
+              "                      is pressed at the first frame at or after its time. At least one\n"
+              "                      key is needed. Never opens a window, and refused without\n"
+              "                      --headless\n"
               "  --headless          run without a window and print a JSON report\n"
               "  --roi x,y,w,h       select this region as the target on the first frame\n"
               "  --max-frames <n>    stop after n frames\n"
@@ -160,7 +181,8 @@ void print_usage(const char* prog)
               "            the --report file could not be written (a taught gesture may have\n"
               "            been saved: the message says); 2 no frame was processed; 3 the result\n"
               "            fails (a score or --gate, or with --teach a gesture that was refused,\n"
-              "            also for fewer demonstrations than asked: nothing is written)\n",
+              "            also for fewer demonstrations than asked, or a teaching run quit or\n"
+              "            ended before Enter saved it: nothing is written)\n",
               TIERCEL_VERSION, prog);
 }
 
@@ -434,6 +456,30 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
       opt.teach_replace = true;
       opt.teach_option_given = true;
     }
+    else if (arg == "--teach-keys")
+    {
+      const char* v = value("--teach-keys");
+      if (!v)
+        return false;
+      try
+      {
+        opt.teach_keys = tc::taught::parse_key_script(v);
+      }
+      catch (const std::invalid_argument& e)
+      {
+        spdlog::error("--teach-keys: {}", e.what());
+        return false;
+      }
+      if (opt.teach_keys.empty())
+      {
+        // No keys can only end unsaved, as a run that quits at once: not "no --teach-keys"
+        spdlog::error(
+            "--teach-keys needs at least one key, for example 2:T,9:T,36:Enter, got an empty script");
+        return false;
+      }
+      opt.teach_keys_given = true;
+      opt.teach_option_given = true;
+    }
     else if (arg == "--report")
     {
       const char* v = value("--report");
@@ -481,7 +527,7 @@ bool parse_args(int argc, char** argv, Options& opt, bool& show_help)
   }
   if (!opt.teach_given && opt.teach_option_given)
   {
-    spdlog::error("--taught-file, --teach-demos and --teach-replace need --teach <name>");
+    spdlog::error("--taught-file, --teach-demos, --teach-replace and --teach-keys need --teach <name>");
     return false;
   }
   return true;
@@ -494,9 +540,10 @@ bool check_teach_options(const Options& opt)
   {
     return true;
   }
-  if (!opt.headless)
+  if (opt.teach_keys_given && !opt.headless)
   {
-    spdlog::error("--teach needs --headless: teaching in the window comes in a later version");
+    // The keys of a person at a window are a person's: scripted ones run only where no window opens
+    spdlog::error("--teach-keys needs --headless: it runs the window's logic without a window, for tests");
     return false;
   }
   if (!opt.eval_path.empty() || !opt.eval_people_path.empty() || !opt.eval_gestures_path.empty() ||
@@ -1067,7 +1114,8 @@ struct TeachRun
   tc::taught::TeachTarget target;
   tc::taught::Setup setup;
   std::unique_ptr<tc::taught::TeachSession> session;
-  std::unique_ptr<tc::taught::TeachDriver> driver;
+  std::unique_ptr<tc::taught::TeachDriver> driver; // headless: the fixed schedule
+  std::unique_ptr<tc::taught::LiveTeach> live;     // the window's logic: keys given by a person or a script
 };
 
 // Throws (and main prints why, exit 1) for a file that cannot be read or written, a name that is
@@ -1083,14 +1131,48 @@ std::unique_ptr<TeachRun> prepare_teach(const Options& opt, const tc::PipelineCo
   // A file that cannot be written is found now, not after the 37 s of demonstrations
   tc::taught::check_teach_target_writable(path);
   run->session = std::make_unique<tc::taught::TeachSession>(opt.teach_name, run->setup, run->target.existing);
-  tc::taught::ScheduleParams schedule;
-  schedule.demonstrations = opt.teach_demos;
-  run->driver = std::make_unique<tc::taught::TeachDriver>(*run->session, schedule);
+  if (opt.headless && !opt.teach_keys_given)
+  {
+    tc::taught::ScheduleParams schedule;
+    schedule.demonstrations = opt.teach_demos;
+    run->driver = std::make_unique<tc::taught::TeachDriver>(*run->session, schedule);
+  }
+  else
+  {
+    tc::taught::LiveParams live;
+    live.name = opt.teach_name;
+    live.demonstrations = opt.teach_demos;
+    run->live = std::make_unique<tc::taught::LiveTeach>(*run->session, live);
+  }
   return run;
 }
 
-// Steps the frames through the schedule, prints the prompts to standard error and the report to
-// standard output. The gesture is written only when the verdict is ok, which needs every
+// How a run with keys ended when Enter did not save the gesture. A person leaving (Esc, the window
+// closed) is a quit, and the frames or the frame limit running out is an end: neither is a refusal
+// of the gesture, whatever its verdict was, and the message must not say so.
+enum class KeyedEnd
+{
+  None, // a run with the fixed schedule, or one that saved
+  Quit, // Esc, or the window was closed
+  Ended // the source ended, the frame limit was reached, or no frame came
+};
+
+// What a teaching run ended with, for the report and the exit code
+struct TeachOutcome
+{
+  tc::taught::TeachSummary summary; // everything but `saved`
+  tc::taught::TeachReport report;
+  bool save_at_end{false}; // write the gesture now when the verdict is ok (the fixed schedule)
+  bool saved{false};       // the file was written during the run (Enter)
+  bool save_failed{false}; // a save during the run failed and none worked after it
+  KeyedEnd end{KeyedEnd::None};
+  std::string end_how; // for `end`: "quit with Esc", "the window was closed", "the source ended", ...
+};
+
+int finish_teach(Engine& engine, const Options& opt, TeachRun& teach, TeachOutcome& outcome);
+
+// Steps the frames through the fixed schedule, prints the prompts to standard error and the report
+// to standard output. The gesture is written only when the verdict is ok, which needs every
 // demonstration asked for to have been kept. Exit code: 0 saved; 1 saving failed, or the --report
 // file could not be written (as in a tracking run, and then too the gesture may have been saved:
 // the message says whether it was); 2 no frames; 3 the gesture was refused.
@@ -1128,17 +1210,19 @@ int run_teach(Engine& engine, const Options& opt, TeachRun& teach)
     stopped = "--max-frames was reached"; // the only other way out of the loop
   }
 
-  tc::taught::TeachSummary summary;
+  TeachOutcome outcome;
+  tc::taught::TeachSummary& summary = outcome.summary;
   summary.name = opt.teach_name;
   summary.file = teach.target.path;
   summary.wanted = opt.teach_demos;
   summary.kept = teach.session->kept_demonstrations();
   summary.attempts = teach.driver->attempts();
   summary.note = teach.driver->note();
+  summary.demonstrations = teach.driver->measurements();
   // A run that was cut short, or whose extra demonstrations ran out, has fewer demonstrations than
   // were asked for: that is refused, not saved
-  tc::taught::TeachReport report =
-      tc::taught::require_all_demonstrations(teach.session->report(), summary.kept, summary.wanted);
+  tc::taught::TeachReport& report = outcome.report;
+  report = tc::taught::require_all_demonstrations(teach.session->report(), summary.kept, summary.wanted);
   if (!teach.driver->done())
   {
     // Also when every demonstration was kept and only the last rest is missing: a run that
@@ -1154,9 +1238,17 @@ int run_teach(Engine& engine, const Options& opt, TeachRun& teach)
         (owner_seen ? "the schedule did not finish" : "the owner's keypoints were not seen on any frame") +
         " (" + stopped + ")";
   }
+  outcome.save_at_end = true;
+  return finish_teach(engine, opt, teach, outcome);
+}
 
-  bool save_failed = false;
-  if (report.ok && report.gesture && engine.counters().frames > 0)
+int finish_teach(Engine& engine, const Options& opt, TeachRun& teach, TeachOutcome& outcome)
+{
+  tc::taught::TeachSummary& summary = outcome.summary;
+  const tc::taught::TeachReport& report = outcome.report;
+  summary.saved = outcome.saved;
+  bool save_failed = outcome.save_failed;
+  if (outcome.save_at_end && report.ok && report.gesture && engine.counters().frames > 0)
   {
     try
     {
@@ -1232,14 +1324,355 @@ int run_teach(Engine& engine, const Options& opt, TeachRun& teach)
   {
     return 1;
   }
+  if (outcome.end != KeyedEnd::None && !summary.saved)
+  {
+    // The person left, or the frames ran out, before Enter: that is not the gesture being refused,
+    // and it is said as what it was. The refusals above, if any, are the verdict of what was done.
+    spdlog::error("Teaching of '{}' {} before saving; nothing was written{}", opt.teach_name,
+                  outcome.end == KeyedEnd::Quit ? "was quit" : "ended",
+                  report.ok ? " (the gesture was accepted but not saved)" : "");
+    return 3;
+  }
   if (!report.ok)
   {
     spdlog::error("Gesture '{}' was refused and nothing was written", opt.teach_name);
     return 3;
   }
+  if (!summary.saved)
+  {
+    // Accepted, but not saved: the fixed schedule always saves an accepted gesture, so this is
+    // a run that never got to write it
+    spdlog::error("Gesture '{}' was accepted but not saved: nothing was written", opt.teach_name);
+    return 3;
+  }
   spdlog::info("Gesture '{}' saved to {}", opt.teach_name, summary.file);
   return 0;
 }
+
+// ──────────────────────────────────────────────────────────────────────────
+// Teaching with keys (--teach without --headless, or with --teach-keys): the logic is
+// tc::taught::LiveTeach, which has no window; the window front end and the scripted one below
+// give it frames and keys and do what it says
+// ──────────────────────────────────────────────────────────────────────────
+
+void print_log(tc::taught::LiveTeach& live)
+{
+  for (const std::string& line : live.take_log())
+  {
+    std::fprintf(stderr, "%s\n", line.c_str());
+  }
+}
+
+// Writes the gesture that Enter asked for and tells the logic how it went. Enter is only passed on
+// by the logic when the verdict is ok and every demonstration asked for is kept.
+void save_from_keys(TeachRun& teach, TeachOutcome& outcome)
+{
+  tc::taught::LiveTeach& live = *teach.live;
+  const tc::taught::TeachReport report = live.report();
+  if (!report.ok || !report.gesture)
+  {
+    live.save_failed("the verdict is not ok");
+    return;
+  }
+  try
+  {
+    tc::taught::save_teach_target(teach.target, *report.gesture);
+    outcome.saved = true;
+    outcome.save_failed = false;
+    live.saved();
+  }
+  catch (const std::exception& e)
+  {
+    spdlog::error("{}", e.what());
+    outcome.save_failed = true;
+    live.save_failed(e.what());
+  }
+}
+
+// One key. False when the run is over: Esc, or the gesture was saved.
+bool apply_key(TeachRun& teach, TeachOutcome& outcome, tc::taught::TeachKey key)
+{
+  switch (teach.live->press(key))
+  {
+    case tc::taught::TeachAction::Save:
+      save_from_keys(teach, outcome);
+      return !outcome.saved;
+    case tc::taught::TeachAction::Quit:
+      return false;
+    case tc::taught::TeachAction::None:
+      break;
+  }
+  return true;
+}
+
+// Ends a keyed run: the report from what the logic knows, and the common end of every teaching run.
+// Nothing is written here: only Enter saves. `extra` is what else the note should say.
+int finish_keyed_teach(Engine& engine, const Options& opt, TeachRun& teach, TeachOutcome& outcome,
+                       std::string extra)
+{
+  const tc::taught::LiveTeach& live = *teach.live;
+  tc::taught::TeachSummary& summary = outcome.summary;
+  summary.name = opt.teach_name;
+  summary.file = teach.target.path;
+  summary.wanted = opt.teach_demos;
+  const tc::taught::TeachView view = live.view();
+  summary.kept = view.kept;
+  summary.attempts = view.attempts;
+  summary.demonstrations = live.measurements();
+  outcome.report = live.report();
+
+  // The note says how the run ended, in the words of the message: a run that was quit is not
+  // a gesture that was refused
+  const auto add = [&](const std::string& text)
+  { summary.note += (summary.note.empty() ? "" : "; ") + text; };
+  if (!outcome.saved && outcome.end != KeyedEnd::None)
+  {
+    add(std::string(outcome.end == KeyedEnd::Quit ? "teaching was quit" : "teaching ended") +
+        " before saving; nothing was written (" + outcome.end_how + ")");
+    if (outcome.report.ok)
+    {
+      add("the gesture would have been accepted");
+    }
+  }
+  if (!extra.empty())
+  {
+    add(extra);
+  }
+  if (outcome.save_failed)
+  {
+    add("the file was not written");
+  }
+  return finish_teach(engine, opt, teach, outcome);
+}
+
+// The window's logic without a window: the keys come from --teach-keys, each pressed at the first
+// frame at or after its time. A test aid; it never opens a window.
+int run_teach_scripted(Engine& engine, const Options& opt, TeachRun& teach)
+{
+  TeachOutcome outcome;
+  tc::taught::LiveTeach& live = *teach.live;
+  size_t next_key = 0;
+  bool over = false;
+  std::string stopped;
+  double last_frame_wall = tc::now_seconds();
+  while (!over && (opt.max_frames == 0 || engine.counters().frames < opt.max_frames))
+  {
+    Tick t;
+    if (engine.tick(t, false, false, std::nullopt))
+    {
+      last_frame_wall = tc::now_seconds();
+      live.frame(t.frame.timestamp_s, t.perception);
+      while (!over && next_key < opt.teach_keys.size() && opt.teach_keys[next_key].t_s <= t.frame.timestamp_s)
+      {
+        over = !apply_key(teach, outcome, opt.teach_keys[next_key++].key);
+      }
+      print_log(live);
+      continue;
+    }
+    if (engine.source().at_end())
+    {
+      stopped = "the source ended";
+      break;
+    }
+    if (tc::now_seconds() - last_frame_wall > 5.0)
+    {
+      spdlog::error("No frames from {} for 5 s, giving up", engine.source().describe());
+      stopped = "no frame came for 5 s";
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  print_log(live);
+
+  if (!outcome.saved)
+  {
+    if (over)
+    {
+      outcome.end = KeyedEnd::Quit;
+      outcome.end_how = "quit with Esc";
+    }
+    else
+    {
+      outcome.end = KeyedEnd::Ended;
+      outcome.end_how = stopped.empty() ? std::string("--max-frames was reached") : stopped;
+    }
+  }
+  std::string note;
+  if (next_key < opt.teach_keys.size())
+  {
+    note = std::to_string(opt.teach_keys.size() - next_key) + " of " + std::to_string(opt.teach_keys.size()) +
+           " scripted keys were never pressed";
+  }
+  return finish_keyed_teach(engine, opt, teach, outcome, note);
+}
+
+#ifdef TIERCEL_WITH_IMGUI
+
+// The window: the camera picture with the teaching overlay on it, and the keys T, Backspace,
+// Enter and Esc. Not tried on a live camera by anyone yet.
+int run_teach_gui(Engine& engine, const Options& opt, const tc::PipelineConfig& config, TeachRun& teach)
+{
+  cv::Size view = engine.source().frame_size();
+  if (view.width <= 0 || view.height <= 0)
+  {
+    view = cv::Size(config.input.width, config.input.height);
+  }
+  tc::HUDConfig hud_config;
+  tc::HUD hud(hud_config);
+  if (!hud.init(view.width + 40, view.height + 90, "Tiercel-Track: teaching a gesture [no aircraft]"))
+  {
+    spdlog::error("Failed to initialize HUD");
+    return 1;
+  }
+  spdlog::info("Teaching '{}'. Keys: T = start the next demonstration, Backspace = throw away the last one, "
+               "Enter = save (when the verdict is ok), ESC = quit without saving",
+               opt.teach_name);
+
+  tc::taught::LiveTeach& live = *teach.live;
+  TeachOutcome outcome;
+  Tick t;
+  bool have_tick = false;
+  bool source_ended = false;
+  bool quit = false;
+  bool pressed_esc = false;
+  int consecutive_failures = 0;
+  const double wall_start = tc::now_seconds();
+  double saved_at = 0.0; // wall time of the save, to leave "SAVED" on the screen for a moment
+
+  while (!hud.should_close())
+  {
+    hud.begin_frame();
+
+    // The keys of this iteration. They are read before the wait for a frame, which can take a
+    // while at the frame rate of the pose model, and acted on after it, so that a key sees the
+    // newest frame.
+    const bool key_quit = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    const bool key_discard = ImGui::IsKeyPressed(ImGuiKey_Backspace, false);
+    const bool key_start = ImGui::IsKeyPressed(ImGuiKey_T, false);
+    const bool key_save =
+        ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+
+    if (!source_ended && (opt.max_frames == 0 || engine.counters().frames < opt.max_frames))
+    {
+      // Recorded sources are paced to their own frame rate
+      if (!engine.source().is_live() && have_tick)
+      {
+        const double due = wall_start + t.frame.timestamp_s + 1.0 / engine.source().nominal_fps();
+        const double wait = due - tc::now_seconds();
+        if (wait > 0.0)
+        {
+          std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.1)));
+        }
+      }
+      Tick next;
+      if (engine.tick(next, false, false, std::nullopt))
+      {
+        t = std::move(next);
+        have_tick = true;
+        consecutive_failures = 0;
+        live.frame(t.frame.timestamp_s, t.perception);
+      }
+      else if (engine.source().at_end())
+      {
+        source_ended = true;
+        spdlog::info("End of {}", engine.source().describe());
+      }
+      else
+      {
+        ++consecutive_failures;
+      }
+    }
+    else if (opt.max_frames != 0 && engine.counters().frames >= opt.max_frames)
+    {
+      quit = true; // the frame limit; Esc sets it below, with `pressed_esc`
+    }
+
+    // Esc first, so that it can never be overtaken by a save pressed in the same moment
+    if (key_quit)
+    {
+      quit = true;
+      pressed_esc = true;
+    }
+    // Once the source has ended only Esc is left: a run that ends before Enter saves nothing, as
+    // in a scripted run, even though the window stays open to show what happened
+    const bool keys_open = !quit && !source_ended;
+    if (keys_open && key_discard)
+    {
+      apply_key(teach, outcome, tc::taught::TeachKey::Discard);
+    }
+    if (keys_open && key_start)
+    {
+      apply_key(teach, outcome, tc::taught::TeachKey::Start);
+    }
+    if (keys_open && key_save && !apply_key(teach, outcome, tc::taught::TeachKey::Save) && outcome.saved &&
+        saved_at == 0.0)
+    {
+      saved_at = tc::now_seconds();
+    }
+    print_log(live);
+    if (quit || (saved_at != 0.0 && tc::now_seconds() - saved_at > 1.5))
+    {
+      break;
+    }
+
+    // The picture with the overlay on it; the frame the tracker saw is never drawn on
+    tc::Frame shown;
+    shown.seq = t.frame.seq;
+    shown.timestamp_s = t.frame.timestamp_s;
+    shown.img =
+        have_tick ? t.frame.img.clone() : cv::Mat(view.height, view.width, CV_8UC3, cv::Scalar(30, 30, 30));
+    tc::taught::draw_teach_overlay(shown.img, live.view());
+
+    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(
+        ImVec2(static_cast<float>(shown.img.cols) + 20.0f, static_cast<float>(shown.img.rows) + 70.0f),
+        ImGuiCond_Always);
+    ImGui::Begin("Camera Feed", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+    hud.render_frame(shown);
+    if (consecutive_failures > 0)
+    {
+      ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "NO FRAMES from %s (%d failed reads)",
+                         engine.source().describe().c_str(), consecutive_failures);
+    }
+    else if (source_ended)
+    {
+      ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "End of %s: nothing more can be saved, Esc to quit",
+                         engine.source().describe().c_str());
+    }
+    ImGui::End();
+    hud.end_frame();
+  }
+  hud.shutdown();
+  print_log(live);
+
+  std::string note;
+  if (!outcome.saved)
+  {
+    if (pressed_esc)
+    {
+      outcome.end = KeyedEnd::Quit;
+      outcome.end_how = "quit with Esc";
+    }
+    else if (quit)
+    {
+      // `quit` without Esc is only the frame limit
+      outcome.end = KeyedEnd::Ended;
+      outcome.end_how = "--max-frames was reached";
+    }
+    else
+    {
+      outcome.end = KeyedEnd::Quit;
+      outcome.end_how = "the window was closed";
+      if (source_ended)
+      {
+        note = "the source had ended";
+      }
+    }
+  }
+  return finish_keyed_teach(engine, opt, teach, outcome, note);
+}
+
+#endif // TIERCEL_WITH_IMGUI
 
 // ──────────────────────────────────────────────────────────────────────────
 // GUI front end
@@ -1767,12 +2200,20 @@ int main(int argc, char** argv)
 
     if (opt.headless)
     {
-      exit_code = teach ? run_teach(engine, opt, *teach) : run_headless(engine, opt, events);
+      // Teaching headless is the fixed schedule, or the window's logic with scripted keys
+      if (teach && teach->live)
+      {
+        exit_code = run_teach_scripted(engine, opt, *teach);
+      }
+      else
+      {
+        exit_code = teach ? run_teach(engine, opt, *teach) : run_headless(engine, opt, events);
+      }
     }
     else
     {
 #ifdef TIERCEL_WITH_IMGUI
-      exit_code = run_gui(engine, opt, config);
+      exit_code = teach ? run_teach_gui(engine, opt, config, *teach) : run_gui(engine, opt, config);
 #else
       spdlog::error("This build has no GUI (TIERCEL_WITH_IMGUI=OFF). Use --headless.");
       exit_code = 1;

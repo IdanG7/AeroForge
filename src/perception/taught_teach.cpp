@@ -24,35 +24,24 @@ namespace tc::taught
 namespace
 {
 
-constexpr double kPi = 3.14159265358979323846;
-
+// Shared with the meter and the live logic (taught_internal.hpp). Section 2.4: tol =
+// clamp(max(1.5 * spread between demonstrations, 3 * jitter), floor, cap), and the jitter of one
+// demonstration is 1.4826 times the median distance from its median.
+using detail::cap_of;
+using detail::centre_of;
 using detail::feature_difference;
+using detail::floor_of;
 using detail::kJitterFactor;
+using detail::kMaxAttempts;
+using detail::kMaxFramesPerDemonstration;
+using detail::kRobustSigma;
 using detail::kSpreadFactor;
 using detail::median_of;
-
-// Section 2.4: tol = clamp(max(1.5 * spread between demonstrations, 3 * jitter), floor, cap), and
-// the jitter of one demonstration is 1.4826 times the median distance from its median
-constexpr double kRobustSigma = 1.4826;
 
 // A demonstration needs at least this many usable frames, and at least this share of the frames
 // that were expected in its window
 constexpr int kMinUsableFrames = 3;
 constexpr double kMinUsableShare = 0.5;
-
-// Bounds on what one session keeps, so that a front end that never stops cannot grow it forever
-constexpr size_t kMaxFramesPerDemonstration = 3000;
-constexpr size_t kMaxAttempts = 3 * static_cast<size_t>(kMaxDemonstrations);
-
-double floor_of(size_t i)
-{
-  return is_angle_feature(i) ? kAngleToleranceFloorDeg : kReachToleranceFloorSw;
-}
-
-double cap_of(size_t i)
-{
-  return is_angle_feature(i) ? kAngleToleranceCapDeg : kReachToleranceCapSw;
-}
 
 // A feature in the words a person uses, for messages
 const char* arm_part(size_t i)
@@ -90,42 +79,6 @@ std::string amount(size_t feature, double value)
     s << std::fixed << std::setprecision(2) << value << " shoulder widths";
   }
   return s.str();
-}
-
-double to_deg(double radians)
-{
-  return radians * 180.0 / kPi;
-}
-
-double to_rad(double degrees)
-{
-  return degrees * kPi / 180.0;
-}
-
-// The median of feature `i` over `values`. An angle is a point on a circle: take the mean
-// direction c as the reference and the median of the folded distances from it, so that a pose at
-// 178 degrees with noise crossing 180 is not split in two.
-double centre_of(size_t i, const std::vector<double>& values)
-{
-  if (!is_angle_feature(i))
-  {
-    return median_of(values);
-  }
-  double sum_sin = 0.0;
-  double sum_cos = 0.0;
-  for (const double x : values)
-  {
-    sum_sin += std::sin(to_rad(x));
-    sum_cos += std::cos(to_rad(x));
-  }
-  const double reference = to_deg(std::atan2(sum_sin, sum_cos));
-  std::vector<double> offsets;
-  offsets.reserve(values.size());
-  for (const double x : values)
-  {
-    offsets.push_back(wrap_degrees(x - reference));
-  }
-  return wrap_degrees(reference + median_of(std::move(offsets)));
 }
 
 // The median and the robust jitter of every feature over the usable frames of one demonstration

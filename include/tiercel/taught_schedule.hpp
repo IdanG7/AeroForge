@@ -12,6 +12,7 @@
 #include "config.hpp"
 #include "perception.hpp"
 #include "taught_gestures.hpp"
+#include "taught_measure.hpp"
 
 #include <memory>
 #include <string>
@@ -74,6 +75,10 @@ public:
   std::string note() const;
   // Demonstrations tried so far (kept or not)
   int attempts() const;
+  // What each demonstration tried so far measured, kept or not, in the order tried (B9.7): frames
+  // that came, frames that were usable, frames expected, the median and the jitter of every
+  // feature. Reading it changes nothing in the schedule or the session.
+  const std::vector<DemonstrationStats>& measurements() const;
 
 private:
   struct Impl;
@@ -132,12 +137,21 @@ struct TeachSummary
   int attempts{0};   // the demonstrations tried
   bool saved{false}; // the file was written
   std::string note;  // TeachDriver::note()
+  // What every demonstration tried measured (TeachDriver::measurements(), LiveTeach::measurements())
+  std::vector<DemonstrationStats> demonstrations;
 };
 
 // The teach report as JSON text: the verdict ("ok" or "refused"), whether the file was written,
 // the counts, the agreement between demonstrations, every refusal and warning, and for an ok
-// verdict the template and tolerance of the gesture. No frame, keypoint or other gesture of the
-// file is in it.
+// verdict the template and tolerance of the gesture. For the numbers a real session has to bring
+// back it also has, whatever the verdict: "demonstrations", one entry per demonstration tried
+// (kept or not, why not, frames arrived, usable and expected, the median and the jitter of each
+// feature, null when no frame was usable). That includes the ones the owner threw away with
+// Backspace: "discarded" is true for them, "kept" is false, and they are not in "measured". And
+// "measured", what the kept demonstrations give
+// together: centre, spread, typical jitter, the raw tolerance before the floor and the cap, and
+// the tolerance (null when none was kept). For an ok verdict the tolerance is the gesture's.
+// No frame, keypoint or other gesture of the file is in it.
 std::string teach_report_json(const TeachSummary& summary, const TeachReport& report);
 
 // Why a config cannot be used for teaching, or an empty string when it can. Teaching needs the

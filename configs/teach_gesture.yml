@@ -10,6 +10,11 @@
 # file only when it is accepted (exit code 0); a pose that is refused (exit code 3) says why,
 # for example that it looks like recall, and writes nothing.
 #
+# Without --headless the same command opens a window (B9.7) with large text on the picture, and
+# you give the keys: T starts the next demonstration, Backspace throws away the last one, Enter
+# saves (only when every demonstration is kept and the verdict is ok), Esc quits and writes
+# nothing. The window has not been tried on a live camera; see the README, "Teaching a gesture".
+#
 # The file is by default in the per-user data folder: %LOCALAPPDATA%\Tiercel\taught_gestures.json
 # on Windows, ~/Library/Application Support/Tiercel/ on macOS and $XDG_DATA_HOME/tiercel/ (or
 # ~/.local/share/tiercel/) on Linux. Name it explicitly with --taught-file to keep it elsewhere.

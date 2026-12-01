@@ -135,6 +135,8 @@ struct TeachDriver::Impl
   int next_tick{0};
   int started{0};
   std::string note;
+  DemonstrationMeter meter;              // the same frames as the session, measured (B9.7)
+  std::vector<DemonstrationStats> stats; // one per demonstration tried
 
   double period() const { return params.prepare_s + params.capture_s + params.rest_s; }
   double slot_start() const { return start + params.lead_s + static_cast<double>(slot) * period(); }
@@ -182,6 +184,7 @@ struct TeachDriver::Impl
           return false;
         }
         session.start_demonstration(capture_start());
+        meter.start(capture_start());
         ++started;
         told.emplace_back("HOLD");
         phase = SchedulePhase::Capture;
@@ -192,7 +195,7 @@ struct TeachDriver::Impl
         {
           return false;
         }
-        session.end_demonstration(capture_end());
+        end_capture();
         told.emplace_back("relax");
         if (const std::string problem = session.last_demonstration_problem(); !problem.empty())
         {
@@ -230,6 +233,20 @@ struct TeachDriver::Impl
         return true;
     }
     return false;
+  }
+
+  // The session and the meter close the same window; the meter's numbers are kept with whether
+  // the session used the demonstration and what it said was wrong with it
+  void end_capture()
+  {
+    const int kept_before = session.kept_demonstrations();
+    session.end_demonstration(capture_end());
+    DemonstrationStats measured = meter.finish(capture_end());
+    measured.number = static_cast<int>(stats.size()) + 1;
+    measured.order = measured.number; // nothing is thrown away in the fixed schedule
+    measured.kept = session.kept_demonstrations() > kept_before;
+    measured.problem = session.last_demonstration_problem();
+    stats.push_back(std::move(measured));
   }
 
   void begin_prepare(std::vector<std::string>& told)
@@ -286,6 +303,7 @@ std::vector<std::string> TeachDriver::update(double t_s, const PerceptionOutput&
   if (d.phase == SchedulePhase::Capture)
   {
     d.session.add(t_s, out);
+    d.meter.add(t_s, out);
   }
   return told;
 }
@@ -308,6 +326,11 @@ std::string TeachDriver::note() const
 int TeachDriver::attempts() const
 {
   return impl_->started;
+}
+
+const std::vector<DemonstrationStats>& TeachDriver::measurements() const
+{
+  return impl_->stats;
 }
 
 TeachTarget open_teach_target(const std::string& path, const std::string& name, bool replace,
@@ -454,6 +477,45 @@ std::string teach_report_json(const TeachSummary& summary, const TeachReport& re
     j["gesture"] = {{"feature_names", names},
                     {"centre", report.gesture->centre},
                     {"tolerance", report.gesture->tolerance}};
+  }
+
+  // What was measured, kept or not: the numbers a real session has to bring back (B9.7)
+  Json names = Json::array();
+  for (const char* feature : kFeatureNames)
+  {
+    names.push_back(feature);
+  }
+  Json demos = Json::array();
+  for (const DemonstrationStats& d : summary.demonstrations)
+  {
+    Json one;
+    one["number"] = d.number;
+    one["order"] = d.order;
+    one["kept"] = d.kept;
+    one["discarded"] = d.discarded;
+    one["problem"] = d.problem;
+    one["frames_arrived"] = d.frames_arrived;
+    one["frames_usable"] = d.frames_usable;
+    one["frames_expected"] = d.frames_expected;
+    one["interval_s"] = d.interval_s;
+    one["median"] = d.measured ? Json(d.median) : Json(nullptr);
+    one["jitter"] = d.measured ? Json(d.jitter) : Json(nullptr);
+    demos.push_back(std::move(one));
+  }
+  j["demonstrations"] = std::move(demos);
+  if (const std::optional<TemplateMeasure> m = measure_template(summary.demonstrations))
+  {
+    j["measured"] = {{"from_demonstrations", m->demonstrations},
+                     {"feature_names", names},
+                     {"centre", m->centre},
+                     {"spread", m->spread},
+                     {"jitter", m->jitter},
+                     {"raw_tolerance", m->raw_tolerance},
+                     {"tolerance", m->tolerance}};
+  }
+  else
+  {
+    j["measured"] = nullptr;
   }
   // Text that is not UTF-8 (a path from the command line) is replaced, never an error
   return j.dump(2, ' ', false, Json::error_handler_t::replace);

@@ -85,7 +85,9 @@ tt::TeachReport teach_by_hand(const std::string& name, const std::string& log_pa
   return session.report();
 }
 
-const tt::TaughtGesture& gesture_named(const tt::TaughtFile& file, const std::string& name)
+// The name is a plain pointer, not a std::string reference: GCC takes a reference returned from a
+// call that was given a temporary string for one that may dangle
+const tt::TaughtGesture& gesture_named(const tt::TaughtFile& file, const char* name)
 {
   for (const tt::TaughtGesture& g : file.gestures)
   {
@@ -94,7 +96,7 @@ const tt::TaughtGesture& gesture_named(const tt::TaughtFile& file, const std::st
       return g;
     }
   }
-  throw std::runtime_error("no gesture '" + name + "' in the file");
+  throw std::runtime_error(std::string("no gesture '") + name + "' in the file");
 }
 
 // Everything but the time the gesture was made
@@ -136,6 +138,137 @@ TEST_CASE("Headless teaching writes what a TeachSession makes of the same frames
   REQUIRE(cross.ok);
   REQUIRE(cross.gesture);
   check_same(gesture_named(file, "fore_cross"), *cross.gesture);
+}
+
+TEST_CASE("Teaching with the window's logic and scripted keys writes what the fixed schedule writes",
+          "[taught][window]")
+{
+  // The keys press T at 2 + 7k s, so each capture starts at 5 + 7k s as in the fixed schedule:
+  // the same frames make the same demonstrations, the same template and the same tolerances
+  const tt::TaughtFile by_keys = tt::load_taught_file(TC_WINDOW_FILE, replay_setup());
+  REQUIRE(by_keys.gestures.size() == 1);
+  const tt::TaughtFile by_schedule = tt::load_taught_file(TC_TAUGHT_FILE, replay_setup());
+  check_same(gesture_named(by_keys, "wing_up_left"), gesture_named(by_schedule, "wing_up_left"));
+}
+
+TEST_CASE("The report of a run with keys says what every demonstration measured", "[taught][window][report]")
+{
+  std::ifstream in(TC_WINDOW_REPORT);
+  REQUIRE(in);
+  const nlohmann::json whole = nlohmann::json::parse(in);
+  const nlohmann::json& report = whole.at("teach");
+  const tt::TaughtFile file = tt::load_taught_file(TC_WINDOW_FILE, replay_setup());
+  const tt::TaughtGesture& saved = gesture_named(file, "wing_up_left");
+
+  CHECK(report.at("verdict") == "ok");
+  CHECK(report.at("saved") == true);
+  CHECK(report.at("demonstrations_wanted") == 5);
+  CHECK(report.at("demonstrations_kept") == 5);
+  CHECK(report.at("attempts") == 5);
+
+  const nlohmann::json& demos = report.at("demonstrations");
+  REQUIRE(demos.size() == 5);
+  for (size_t k = 0; k < demos.size(); ++k)
+  {
+    INFO("demonstration " << k);
+    CHECK(demos[k].at("number") == static_cast<int>(k) + 1);
+    CHECK(demos[k].at("kept") == true);
+    // 2 s at 30 frames per second arrive; the log drops points at random, so only some are usable
+    // (at least the half that a demonstration needs), and which ones is not asserted
+    CHECK(demos[k].at("frames_arrived") == 60);
+    CHECK(demos[k].at("frames_expected").get<double>() == 60.0);
+    CHECK(demos[k].at("frames_usable").get<int>() >= 30);
+    CHECK(demos[k].at("frames_usable").get<int>() <= 60);
+    CHECK(demos[k].at("frames_usable").get<int>() == saved.demonstrations[k].frames);
+    REQUIRE(demos[k].at("median").size() == tt::kFeatureCount);
+    REQUIRE(demos[k].at("jitter").size() == tt::kFeatureCount);
+    // what was measured is what the file stores
+    for (size_t i = 0; i < tt::kFeatureCount; ++i)
+    {
+      CHECK(demos[k].at("median")[i].get<double>() == saved.demonstrations[k].median[i]);
+      CHECK(demos[k].at("jitter")[i].get<double>() == saved.demonstrations[k].jitter[i]);
+    }
+  }
+  const nlohmann::json& measured = report.at("measured");
+  REQUIRE_FALSE(measured.is_null());
+  CHECK(measured.at("from_demonstrations") == 5);
+  for (size_t i = 0; i < tt::kFeatureCount; ++i)
+  {
+    CHECK(measured.at("tolerance")[i].get<double>() == saved.tolerance[i]);
+    CHECK(measured.at("centre")[i].get<double>() == saved.centre[i]);
+  }
+}
+
+TEST_CASE("Keys that stop a demonstration and keys that do nothing leave the right gesture",
+          "[taught][window]")
+{
+  // 3 demonstrations asked for; T pressed while one runs does nothing; Backspace in a countdown
+  // stops that demonstration only
+  std::ifstream in(TC_WINDOW_KEYS_REPORT);
+  REQUIRE(in);
+  const nlohmann::json report = nlohmann::json::parse(in).at("teach");
+  CHECK(report.at("verdict") == "ok");
+  CHECK(report.at("saved") == true);
+  CHECK(report.at("demonstrations_wanted") == 3);
+  CHECK(report.at("demonstrations_kept") == 3);
+  CHECK(report.at("attempts") == 3); // the one that was stopped was never made
+  CHECK(report.at("demonstrations").size() == 3);
+
+  const tt::TaughtFile file = tt::load_taught_file(TC_WINDOW_KEYS_FILE, replay_setup());
+  REQUIRE(file.gestures.size() == 1);
+  CHECK(file.gestures[0].name == "wing_up_left");
+  CHECK(file.gestures[0].demonstrations.size() == 3);
+}
+
+TEST_CASE("A demonstration stopped with Backspace stays in the report, flagged, and is not in the gesture",
+          "[taught][window][report]")
+{
+  // 2:T starts a demonstration, 6:Backspace stops it in its hold, and three more are kept
+  std::ifstream in(TC_WINDOW_DISCARD_REPORT);
+  REQUIRE(in);
+  const nlohmann::json whole = nlohmann::json::parse(in);
+  const nlohmann::json& report = whole.at("teach");
+  CHECK(report.at("verdict") == "ok");
+  CHECK(report.at("saved") == true);
+  CHECK(report.at("demonstrations_kept") == 3);
+  CHECK(report.at("attempts") == 3); // the one that was stopped is not an attempt that counts
+
+  const nlohmann::json& demos = report.at("demonstrations");
+  REQUIRE(demos.size() == 4);
+  CHECK(demos[0].at("discarded") == true);
+  CHECK(demos[0].at("kept") == false);
+  CHECK(demos[0].at("order") == 1);
+  CHECK(demos[0].at("frames_arrived").get<int>() >= 20);
+  CHECK_FALSE(demos[0].at("problem").get<std::string>().empty());
+  for (size_t k = 1; k < demos.size(); ++k)
+  {
+    INFO("demonstration " << k);
+    CHECK(demos[k].at("discarded") == false);
+    CHECK(demos[k].at("kept") == true);
+    CHECK(demos[k].at("number") == static_cast<int>(k));
+    CHECK(demos[k].at("order") == static_cast<int>(k) + 1);
+  }
+  // the template is made of the three kept ones only
+  CHECK(report.at("measured").at("from_demonstrations") == 3);
+  const tt::TaughtFile file = tt::load_taught_file(TC_WINDOW_DISCARD_FILE, replay_setup());
+  REQUIRE(file.gestures.size() == 1);
+  CHECK(file.gestures[0].demonstrations.size() == 3);
+}
+
+TEST_CASE("The note of a run that was quit says so", "[taught][window][report]")
+{
+  // 2:T,9:T,16:T,23:T,30:T keep all five, and 36:Esc quits instead of saving
+  std::ifstream in(TC_WINDOW_ESC_REPORT);
+  REQUIRE(in);
+  const nlohmann::json whole = nlohmann::json::parse(in);
+  const nlohmann::json& report = whole.at("teach");
+  CHECK(report.at("saved") == false);
+  CHECK(report.at("demonstrations_kept") == 5);
+  const std::string note = report.at("note").get<std::string>();
+  CHECK(note.find("quit before saving") != std::string::npos);
+  CHECK(note.find("nothing was written") != std::string::npos);
+  CHECK(note.find("Esc") != std::string::npos);
+  CHECK(note.find("accepted") != std::string::npos); // the gesture would have been accepted
 }
 
 TEST_CASE("The scored run read the taught file and was measured on the generated windows",

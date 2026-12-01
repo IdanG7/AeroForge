@@ -6,9 +6,11 @@
 #include "tiercel/taught_gestures.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tc::taught::detail
@@ -17,6 +19,37 @@ namespace tc::taught::detail
 // The factors of section 2.4: raw tolerance = max(1.5 * spread, 3 * jitter)
 inline constexpr double kSpreadFactor = 1.5;
 inline constexpr double kJitterFactor = 3.0;
+
+// The jitter of one demonstration is 1.4826 times the median distance from its median
+inline constexpr double kRobustSigma = 1.4826;
+
+// Bounds on what one teaching session keeps, so that a front end that never stops cannot grow it
+// forever. The meter of taught_measure.cpp and the live logic of taught_live.cpp follow the same
+// bounds, so that what they count is what the session used.
+inline constexpr size_t kMaxFramesPerDemonstration = 3000;
+inline constexpr size_t kMaxAttempts = 3 * static_cast<size_t>(kMaxDemonstrations);
+
+inline constexpr double kPi = 3.14159265358979323846;
+
+inline double to_deg(double radians)
+{
+  return radians * 180.0 / kPi;
+}
+
+inline double to_rad(double degrees)
+{
+  return degrees * kPi / 180.0;
+}
+
+inline double floor_of(size_t i)
+{
+  return is_angle_feature(i) ? kAngleToleranceFloorDeg : kReachToleranceFloorSw;
+}
+
+inline double cap_of(size_t i)
+{
+  return is_angle_feature(i) ? kAngleToleranceCapDeg : kReachToleranceCapSw;
+}
 
 // Difference of one feature, wrapped when it is an angle
 inline double feature_difference(size_t index, double a, double b)
@@ -30,6 +63,32 @@ inline double median_of(std::vector<double> v)
   std::sort(v.begin(), v.end());
   const size_t n = v.size();
   return n % 2 == 1 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2.0;
+}
+
+// The median of feature `i` over `values`. An angle is a point on a circle: take the mean
+// direction as the reference and the median of the folded distances from it, so that a pose at
+// 178 degrees with noise crossing 180 is not split in two.
+inline double centre_of(size_t i, const std::vector<double>& values)
+{
+  if (!is_angle_feature(i))
+  {
+    return median_of(values);
+  }
+  double sum_sin = 0.0;
+  double sum_cos = 0.0;
+  for (const double x : values)
+  {
+    sum_sin += std::sin(to_rad(x));
+    sum_cos += std::cos(to_rad(x));
+  }
+  const double reference = to_deg(std::atan2(sum_sin, sum_cos));
+  std::vector<double> offsets;
+  offsets.reserve(values.size());
+  for (const double x : values)
+  {
+    offsets.push_back(wrap_degrees(x - reference));
+  }
+  return wrap_degrees(reference + median_of(std::move(offsets)));
 }
 
 // How much of a text from outside goes into a message
