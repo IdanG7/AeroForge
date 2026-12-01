@@ -62,7 +62,7 @@ not verified are in `IMPLEMENTATION_STATUS.md`, "Stage B".
 | B6 pose (MediaPipe, RTMPose) | Implemented. 42 of 42 arm keypoints on 7 stills with MediaPipe |
 | B7 arm gestures, keypoint replay | Implemented. Synthetic only; stretching causes false recalls |
 | B8 full chain on real annotated clips | **Not started** |
-| B9 taught gestures | **B9.1 to B9.6 built** (features, teaching, file, recogniser, scoring, headless teaching), on synthetic figures only. B9.7 (teaching in the window, a real session) needs the owner at the camera |
+| B9 taught gestures | **B9.1 to B9.6 built**, and the code of B9.7 (teaching in the window), on synthetic figures only. The real session of B9.7 needs the owner at the camera and has not happened |
 | B10 voice | **Not started** |
 
 The four owner decisions were taken on 2026-11-30 (`plans/stage-b-perception.md`, "Decisions

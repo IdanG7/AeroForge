@@ -2,8 +2,9 @@
 
 Status (2026-11-30): **approved by the owner on 2026-11-30, with all eleven recommendations of
 section 8 accepted and B9.0 (gesture holds at low frame rates) to be done first. B9.0 and B9.S
-(scaffolding) and B9.1 to B9.5 are merged into `master` (pull requests 4 and 5); B9.6 is built
-on branch `feat/stage-b9-6-headless` (see below); B9.7 needs the owner at the camera.**
+(scaffolding) and B9.1 to B9.6 are merged into `master` (pull requests 4, 5 and 6). The code of
+B9.7 (teaching in the window) is built on branch `feat/stage-b9-7-window` (see below); the
+real session of B9.7 needs the owner at the camera and has not happened.**
 
 B9.0 as built differs from section 2.5 in one place: the owner grace follows the frame rate
 only when three frame intervals exceed `max_gap_s` (about 20 frames per second and below),
@@ -71,7 +72,35 @@ noisy synthetic demonstrations, 5 demonstrations per session, 100 sessions per p
   bad, reserved or duplicate name and a full file (8 gestures) are refused when the session
   is created; the separation checks run only when no tolerance exceeded its cap.
 
-**B9.6 (headless teaching in `tiercel-track`) is built on branch `feat/stage-b9-6-headless`.**
+**B9.7, code only (teaching in the window), is built on branch `feat/stage-b9-7-window`.**
+`tiercel-track --config <cfg> --teach <name>` without `--headless` opens the window. Keys: T
+starts the next demonstration (prepare 3 s, capture 2 s), Backspace stops a running one or
+throws away the last one, Enter saves only when every demonstration asked for is kept and the
+verdict is ok, Esc quits and writes nothing. The overlay shows the state and countdown, kept k
+of K, whether the owner's tag is seen, the arms (all six points, which are missing, an arm
+toward the camera), the measured frame rate, the last demonstration's problem and the verdict
+with its reasons. The logic (`LiveTeach`) and the drawing are separate from the window and
+unit-tested without one; `--teach-keys "<time>:<key>,..."` is a test aid that scripts the keys
+by frame time in a headless run. As built, where it differs from section 3.3:
+- T after K demonstrations are kept is refused, so a run always has exactly K;
+- a demonstration that loses the owner is flagged at once but runs to its end;
+- Esc, a closed window or the source ending before Enter exits with code 3 (nothing saved);
+  Esc asks for no confirmation, as section 3.3 says. Open: whether it should;
+- the teach report (both modes) lists every attempt with frames usable and expected, the
+  median and jitter of each feature, and the raw and clamped tolerances, also for a refused
+  gesture. These numbers are computed beside the session (`taught_measure`), which gives none
+  back when it refuses; a test checks they agree for accepted gestures.
+Exercised: the window was opened once on a Windows machine with a replayed synthetic log and
+scripted key presses (T, Enter, Esc). **Never exercised: a live camera, a person, the real
+pose model, a real tag, Backspace in the window, Linux and macOS, readability at 2 to 3 m.**
+For the real session, the checklist is in the README ("First real session"). The numbers to
+bring back: frame rate, frames usable against expected, the six jitters per demonstration, raw
+and clamped tolerances, agreement, every refusal, and the mirror check. They settle the open
+items of `docs/TECHNICAL_DEBT.md` 2.42 (a), (b) and (e).
+
+**B9.6 (headless teaching in `tiercel-track`) is merged (pull request 6).** After review, an
+empty `--taught-file` is a usage error and a run that stops before its schedule finishes is
+refused even when every demonstration was kept.
 `tiercel-track --headless --config <cfg> --teach <name> [--taught-file <path>] [--teach-demos N]
 [--teach-replace]` runs the schedule of section 3.2 on frame times, prints the report as JSON
 and writes the file only when the gesture is accepted. As built, where it differs from
@@ -82,7 +111,7 @@ section 3.2:
 - a run that ends with fewer demonstrations kept than asked for is refused and writes nothing
   (the session alone would accept 3);
 - the target file is checked for writing before the first frame;
-- `--teach` needs `--headless` and cannot be combined with `--eval*`, `--gate` or
+- `--teach` (in B9.6 only with `--headless`) cannot be combined with `--eval*`, `--gate` or
   `--replay-events`; it is refused with a controller in the config and again if the built
   pipeline reports one;
 - exit codes: 0 saved; 1 usage or setup error; 2 no frame processed; 3 gesture refused.

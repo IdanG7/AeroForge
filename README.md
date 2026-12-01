@@ -225,7 +225,85 @@ not after the 37 s.
 - Exit codes: 0 the gesture was saved; 1 a usage or setup error (bad arguments, a refused config
   or name, a file that cannot be read or written), or the `--report` file could not be written (as
   in a tracking run; the gesture may have been saved all the same, and the message says whether it
-  was); 2 no frame was processed; 3 the gesture was refused and nothing was written.
+  was); 2 no frame was processed; 3 the gesture was refused, or in the window it was not saved
+  (Esc, the window closed, the recording ran out), and nothing was written. A run that was quit
+  says "teaching was quit before saving; nothing was written", and when the gesture would have been
+  accepted, that it was; it does not say the gesture was refused. The `note` of the report says the
+  same.
+- The report, in both modes, also has the numbers a real session has to bring back, whatever the
+  verdict: under `demonstrations`, one entry for each demonstration tried (kept or not, and why not,
+  how many frames arrived, how many were usable and how many were expected, and the median and the
+  jitter of each of the six features, in degrees and shoulder widths). In the window, one thrown
+  away with Backspace (finished, or stopped while it ran) is still there, with `"discarded": true`,
+  `"kept": false` and the reason it was not used, if any; it is not in the gesture or in `measured`.
+  Under `measured`, what the
+  kept ones give together (centre, spread, typical jitter, the tolerance before the floor and the
+  cap, and the tolerance). For an accepted gesture these are the numbers in the file.
+
+### Teaching in the window
+
+Without `--headless` the same command opens a window with the camera picture and large text on
+it, and you give the keys yourself instead of following the fixed schedule:
+
+```powershell
+.\build\win-rel\bin\RelWithDebInfo\tiercel-track.exe --config configs\teach_gesture.yml --teach wing_up_left
+```
+
+| Key | What it does |
+|---|---|
+| `T` | Starts the next demonstration: 3 s to get into the pose (a big 3, 2, 1), then 2 s to hold it (HOLD and a bar), then it waits for `T` again. Ignored while a demonstration runs. Refused, with the reason on the screen, when the owner is not in view |
+| `Backspace` | Stops the demonstration that is running (nothing before it is touched), or, when none is running, throws away the last one, kept or not |
+| `Enter` | Saves. Only when every demonstration asked for is kept and the verdict is ok; otherwise the screen says what is missing. Nothing is written by any other key |
+| `Esc` | Quits and writes nothing, in any state |
+
+The picture shows, at a size meant to read from 2 to 3 m: what to do now, which gesture and "kept k
+of K", whether the owner tag is seen, whether all six arm points (both shoulders, elbows and
+wrists) are seen, and if not which are missing (or that an arm points at the camera), the measured
+frame rate, a bar and the seconds left during a hold, what happened to the last demonstration and
+why it was not used, the verdict with its reasons once three are kept, and what each key does. It
+refuses what the headless mode refuses: a controller in the config, no owner source, no keypoint
+source, a bad or taken name, a file that cannot be written, and `--eval*`, `--gate` or
+`--replay-events`. It needs a display, so it cannot run in CI.
+
+**The window has never been tried on a live camera, or with a real person, by anyone.** It was
+opened once, on one Windows machine, with a replayed synthetic keypoint log and scripted key
+presses. `Backspace` was not pressed in the window, and no camera or person was involved. What
+the logic does is tested without a window (`tests/unit/test_taught_live.cpp`,
+`test_taught_overlay.cpp`), and `--teach-keys "<time>:<key>,..."` (with `--headless`; a test aid
+that never opens a window) runs it end to end from a replayed log, for example
+`--headless --teach wing_up_left --teach-keys "2:T,9:T,16:T,23:T,30:T,36:Enter"`.
+
+### First real session (for the owner)
+
+Not done yet. A checklist for the first time at the camera, so that the numbers the project is
+missing come back:
+
+1. Fetch the models (`cmake -P tools/fetch_models.cmake`), wear the tag, and run the window command
+   above from the repository root. Check the picture first: "Owner tag: seen" and "Arms: all six
+   points seen" while you stand where you will teach. If they are not, move before anything else.
+2. Teach 2 or 3 gestures, each into the same file (`--taught-file`), for example `wing_up_left` (left
+   arm straight up, right arm down), `fore_cross` (upper arms down and a little out, forearms across
+   the body) and a third of your own. Use `--report <path>` to keep each report. Also try a pose
+   that should be refused (both arms in a Y) to see the reason on the screen.
+3. Write down, for each, from the report: the frame rate shown on the picture; for every
+   demonstration `frames_usable` against `frames_expected`; the `jitter` of the six features of
+   every demonstration; `measured.tolerance` and `measured.raw_tolerance` (are they at the floors,
+   12 degrees and 0.20 shoulder widths, or near the caps, 30 degrees and 0.60?); the agreement
+   between demonstrations; and every refusal and warning. Put them in
+   `docs/IMPLEMENTATION_STATUS.md`. These decide the open questions of
+   [plans/stage-b9-taught-gestures.md](plans/stage-b9-taught-gestures.md) (the factor 3 on the
+   jitter, the separation margin).
+4. The mirror check, once: does the pose model swap left and right on the mirrored webcam picture?
+   Raise your own left arm and teach it. In the report, `measured.centre` is in the order
+   `upper_left_deg`, `fore_left_deg`, `upper_right_deg`, `fore_right_deg`, `reach_left_sw`,
+   `reach_right_sw`. With your left arm up and your right arm down, `upper_left_deg` (the first)
+   about 175 and `upper_right_deg` (the third) about 6 means the labels are yours; the other way
+   round means they swap. Then set `mirror: false` under `pipeline.input` in a copy of the config and
+   do the same, or run `configs/track_people.yml` with `mirror` on and off and point left (after a
+   confirm) to see whether the logged intent says `point_left` or `point_right`. The taught file
+   records the mirroring it was taught under, and a file taught with the other setting is refused.
+5. Then run `configs/track_people_taught.yml` with the file you made and see whether each pose is
+   recognised, and what everyday movement does (the intents go to the log only).
 
 To use what was taught, set `file` in `configs/track_people_taught.yml` to the taught file. The
 module refuses a file that is damaged or was taught under another pose model or camera mirroring.

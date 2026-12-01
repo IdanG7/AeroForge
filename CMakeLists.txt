@@ -279,6 +279,9 @@ add_library(tc_perception STATIC
   src/perception/taught_teach.cpp
   src/perception/taught_store.cpp
   src/perception/taught_schedule.cpp
+  src/perception/taught_measure.cpp
+  src/perception/taught_live.cpp
+  src/perception/taught_overlay.cpp
   src/perception/gesture_taught.cpp
   src/perception/keypoint_replay.cpp
 )
@@ -312,7 +315,10 @@ file(GLOB _af_perception_sources CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/perception/*.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/tiercel/perception.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/tiercel/taught_gestures.hpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/include/tiercel/taught_schedule.hpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/tiercel/taught_schedule.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/tiercel/taught_measure.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/tiercel/taught_live.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/tiercel/taught_overlay.hpp")
 foreach(_source IN LISTS _af_perception_sources)
   file(STRINGS "${_source}" _forbidden_includes
     REGEX "#[ ]*include.*(safety|dji_iface|pipeline)[.]hpp")

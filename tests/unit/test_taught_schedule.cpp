@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -966,5 +967,220 @@ TEST_CASE("The teach report says the verdict, what was kept and why a gesture wa
     nlohmann::json parsed;
     CHECK_NOTHROW(parsed = nlohmann::json::parse(text));
     CHECK(parsed.is_object());
+  }
+}
+
+// ── What the run measured (B9.7) ──────────────────────────────────────────
+
+TEST_CASE("The driver measures every demonstration it tried, kept or not", "[taught][schedule][measure]")
+{
+  tt::TeachSession session("wing_up_left", test_setup());
+  tt::TeachDriver driver(session);
+  // The owner is lost for half a second in the second capture, [12, 14) s after the first frame
+  drive(driver, 60.0, 10.0, always_taught, [](double local) { return local < 13.0 || local >= 13.5; });
+
+  const std::vector<tt::DemonstrationStats>& stats = driver.measurements();
+  REQUIRE(stats.size() == 6); // five planned and one repeated
+  for (size_t k = 0; k < stats.size(); ++k)
+  {
+    INFO("attempt " << k + 1);
+    CHECK(stats[k].number == static_cast<int>(k) + 1);
+    CHECK(stats[k].interval_s == Catch::Approx(0.1));
+    CHECK(stats[k].frames_expected == Catch::Approx(20.0));
+  }
+  // The second was lost: it arrived (frames carry on) but it was not kept, and its problem is the
+  // session's own
+  CHECK_FALSE(stats[1].kept);
+  CHECK(stats[1].problem ==
+        "the camera lost track of you as the owner while you held the pose. Stay in view, "
+        "facing the camera, and repeat it");
+  for (const size_t k : {size_t{0}, size_t{2}, size_t{3}, size_t{4}, size_t{5}})
+  {
+    INFO("attempt " << k + 1);
+    CHECK(stats[k].kept);
+    CHECK(stats[k].problem.empty());
+    CHECK(stats[k].frames_arrived == 20);
+    CHECK(stats[k].frames_usable == 20);
+    REQUIRE(stats[k].measured);
+    const tt::FeatureVector want = synthtaught::expected_features(taught_pose());
+    for (size_t i = 0; i < tt::kFeatureCount; ++i)
+    {
+      CHECK(stats[k].median[i] == Catch::Approx(want[i]).margin(0.05));
+    }
+  }
+  // What the session stored for the kept ones is what was measured
+  const tt::TeachReport report = session.report();
+  REQUIRE(report.ok);
+  REQUIRE(report.gesture);
+  size_t stored = 0;
+  for (const tt::DemonstrationStats& s : stats)
+  {
+    if (s.kept)
+    {
+      REQUIRE(stored < report.gesture->demonstrations.size());
+      CHECK(s.frames_usable == report.gesture->demonstrations[stored].frames);
+      CHECK(s.median == report.gesture->demonstrations[stored].median);
+      CHECK(s.jitter == report.gesture->demonstrations[stored].jitter);
+      ++stored;
+    }
+  }
+  CHECK(stored == 5);
+}
+
+TEST_CASE("Reading the measurements changes nothing in the schedule or the session",
+          "[taught][schedule][measure]")
+{
+  tt::TeachSession a("wing_up_left", test_setup());
+  tt::TeachDriver da(a);
+  const Run ra = drive(da, 40.0, 10.0);
+  tt::TeachSession b("wing_up_left", test_setup());
+  tt::TeachDriver db(b);
+  const Run rb = drive(db, 40.0, 10.0);
+  CHECK(db.measurements().size() == 5);
+  CHECK(texts_of(ra) == texts_of(rb));
+  CHECK(a.kept_demonstrations() == b.kept_demonstrations());
+  REQUIRE(a.report().gesture);
+  REQUIRE(b.report().gesture);
+  CHECK(a.report().gesture->centre == b.report().gesture->centre);
+}
+
+TEST_CASE("The JSON report carries the measured numbers whatever the verdict",
+          "[taught][schedule][report][measure]")
+{
+  const auto summary_of = [](const tt::TeachSession& session, const tt::TeachDriver& driver)
+  {
+    tt::TeachSummary s;
+    s.name = "wing_up_left";
+    s.file = "x.json";
+    s.wanted = 5;
+    s.kept = session.kept_demonstrations();
+    s.attempts = driver.attempts();
+    s.demonstrations = driver.measurements();
+    return s;
+  };
+
+  SECTION("an accepted gesture")
+  {
+    tt::TeachSession session("wing_up_left", test_setup());
+    tt::TeachDriver driver(session);
+    drive(driver, 40.0, 10.0);
+    const tt::TeachReport report = session.report();
+    REQUIRE(report.ok);
+    REQUIRE(report.gesture);
+    const nlohmann::json j =
+        nlohmann::json::parse(tt::teach_report_json(summary_of(session, driver), report));
+
+    REQUIRE(j.at("demonstrations").size() == 5);
+    const nlohmann::json& d = j.at("demonstrations")[0];
+    CHECK(d.at("number") == 1);
+    CHECK(d.at("kept") == true);
+    CHECK(d.at("problem") == "");
+    CHECK(d.at("frames_arrived") == 20);
+    CHECK(d.at("frames_usable") == 20);
+    CHECK(d.at("frames_expected").get<double>() == Catch::Approx(20.0));
+    CHECK(d.at("interval_s").get<double>() == Catch::Approx(0.1));
+    CHECK(d.at("median").size() == tt::kFeatureCount);
+    CHECK(d.at("jitter").size() == tt::kFeatureCount);
+    CHECK(d.at("jitter")[0].get<double>() == Catch::Approx(0.0).margin(1e-3));
+
+    const nlohmann::json& m = j.at("measured");
+    CHECK(m.at("from_demonstrations") == 5);
+    CHECK(m.at("feature_names").size() == tt::kFeatureCount);
+    for (const char* key : {"centre", "spread", "jitter", "raw_tolerance", "tolerance"})
+    {
+      CHECK(m.at(key).size() == tt::kFeatureCount);
+    }
+    // For an accepted gesture the measured template is the gesture's
+    for (size_t i = 0; i < tt::kFeatureCount; ++i)
+    {
+      CHECK(m.at("tolerance")[i].get<double>() == report.gesture->tolerance[i]);
+      CHECK(m.at("centre")[i].get<double>() == report.gesture->centre[i]);
+    }
+  }
+
+  SECTION("a refused gesture still says how much it jittered")
+  {
+    // The left upper arm swings 15 degrees either way from one frame to the next: every
+    // demonstration is "moved during the hold" and none is kept
+    tt::TeachSession session("wing_up_left", test_setup());
+    tt::TeachDriver driver(session);
+    for (int i = 0; i <= 400; ++i)
+    {
+      Posture p = taught_pose();
+      p.left.upper_deg += (i % 2 == 0) ? 15.0 : -15.0;
+      driver.update(kStart + static_cast<double>(i) / 10.0, frame_of(p));
+    }
+    const tt::TeachReport report = session.report();
+    REQUIRE_FALSE(report.ok);
+    const nlohmann::json j =
+        nlohmann::json::parse(tt::teach_report_json(summary_of(session, driver), report));
+    REQUIRE(j.at("demonstrations").size() >= 5);
+    const nlohmann::json& d = j.at("demonstrations")[0];
+    CHECK(d.at("kept") == false);
+    CHECK_THAT(d.at("problem").get<std::string>(), ContainsSubstring("moved during the hold"));
+    CHECK(d.at("frames_usable") == 20);
+    CHECK(d.at("jitter")[0].get<double>() == Catch::Approx(15.0 * 1.4826).margin(0.5));
+    CHECK(j.at("measured").is_null()); // nothing was kept
+    CHECK_FALSE(j.contains("gesture"));
+  }
+
+  SECTION("a demonstration with no usable frame has null numbers")
+  {
+    tt::TeachSummary s;
+    s.name = "x";
+    tt::DemonstrationStats none;
+    none.number = 1;
+    none.frames_arrived = 4;
+    none.problem = "p";
+    s.demonstrations.push_back(none);
+    const tt::TeachReport report;
+    const nlohmann::json j = nlohmann::json::parse(tt::teach_report_json(s, report));
+    CHECK(j.at("demonstrations")[0].at("median").is_null());
+    CHECK(j.at("demonstrations")[0].at("jitter").is_null());
+    CHECK(j.at("measured").is_null());
+  }
+
+  SECTION("a demonstration that was thrown away is listed, flagged, and is not in the template")
+  {
+    const auto demo = [](int number, int order, bool kept, bool discarded)
+    {
+      tt::DemonstrationStats d;
+      d.number = number;
+      d.order = order;
+      d.kept = kept;
+      d.discarded = discarded;
+      d.measured = true;
+      d.frames_arrived = 20;
+      d.frames_usable = 20;
+      d.frames_expected = 20.0;
+      d.median = {170.0, 175.0, 6.0, 8.0, 1.5, 1.4};
+      d.jitter = {1.0, 1.0, 1.0, 1.0, 0.05, 0.05};
+      return d;
+    };
+    tt::TeachSummary s;
+    s.name = "x";
+    tt::DemonstrationStats refused = demo(2, 2, false, true);
+    refused.problem = "you moved";
+    s.demonstrations = {demo(1, 1, true, false), refused, demo(2, 3, true, false)};
+    const tt::TeachReport report;
+    const nlohmann::json j = nlohmann::json::parse(tt::teach_report_json(s, report));
+    const nlohmann::json& list = j.at("demonstrations");
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].at("discarded") == false);
+    CHECK(list[1].at("discarded") == true);
+    CHECK(list[1].at("kept") == false);
+    CHECK(list[1].at("problem") == "you moved");
+    CHECK(list[1].at("number") == 2);
+    CHECK(list[2].at("number") == 2);
+    CHECK(list[0].at("order") == 1);
+    CHECK(list[1].at("order") == 2);
+    CHECK(list[2].at("order") == 3);
+    CHECK(j.at("measured").at("from_demonstrations") == 2);
+
+    // even if a caller left `kept` set on one that was thrown away, it is not in the template
+    tt::DemonstrationStats confused = demo(3, 4, true, true);
+    s.demonstrations.push_back(confused);
+    const nlohmann::json again = nlohmann::json::parse(tt::teach_report_json(s, report));
+    CHECK(again.at("measured").at("from_demonstrations") == 2);
   }
 }

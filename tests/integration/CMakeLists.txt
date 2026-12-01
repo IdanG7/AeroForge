@@ -389,6 +389,14 @@ if(TIERCEL_BUILD_APPS)
   set(TC_SCORE_VIDEO "${TC_TAUGHT_DIR}/score.avi")
   set(TC_SCORE_TRUTH "${TC_TAUGHT_DIR}/score_truth.jsonl")
   set(TC_SCORE_REPORT "${TC_TAUGHT_DIR}/score_report.json")
+  # The window's logic with scripted keys (B9.7): the gesture it saved and the report it printed
+  set(TC_WINDOW_FILE "${TC_TAUGHT_DIR}/store_window/taught_gestures.json")
+  set(TC_WINDOW_REPORT "${TC_TAUGHT_DIR}/window_report.json")
+  set(TC_WINDOW_KEYS_FILE "${TC_TAUGHT_DIR}/store_window_keys/taught_gestures.json")
+  set(TC_WINDOW_KEYS_REPORT "${TC_TAUGHT_DIR}/window_keys_report.json")
+  set(TC_WINDOW_ESC_REPORT "${TC_TAUGHT_DIR}/window_esc_report.json")
+  set(TC_WINDOW_DISCARD_FILE "${TC_TAUGHT_DIR}/store_window_discard/taught_gestures.json")
+  set(TC_WINDOW_DISCARD_REPORT "${TC_TAUGHT_DIR}/window_discard_report.json")
   set(_track "$<TARGET_FILE:tiercel-track>")
 
   # One config per taught pose, each with its own log and video; one for the scored run. The poses
@@ -410,7 +418,10 @@ if(TIERCEL_BUILD_APPS)
   # No file, report or store left over from an earlier run
   add_test(NAME taught.clean
     COMMAND "${CMAKE_COMMAND}" -E rm -rf "${TC_TAUGHT_DIR}/store" "${TC_TAUGHT_DIR}/store_other"
-            "${TC_TAUGHT_DIR}/store_three" "${TC_TAUGHT_DIR}/store_report" "${TC_SCORE_REPORT}")
+            "${TC_TAUGHT_DIR}/store_three" "${TC_TAUGHT_DIR}/store_report" "${TC_SCORE_REPORT}"
+            "${TC_TAUGHT_DIR}/store_window" "${TC_TAUGHT_DIR}/store_window_keys" "${TC_WINDOW_REPORT}"
+            "${TC_WINDOW_KEYS_REPORT}" "${TC_TAUGHT_DIR}/store_window_discard" "${TC_WINDOW_DISCARD_REPORT}"
+            "${TC_WINDOW_ESC_REPORT}")
   set_tests_properties(taught.clean PROPERTIES FIXTURES_SETUP taught_clean)
 
   # Teaching: wing_up_left into a new file, fore_cross added to it, wing_up_left taught again
@@ -545,13 +556,74 @@ if(TIERCEL_BUILD_APPS)
     FIXTURES_REQUIRED "taught_logs;taught_clean"
     PASS_REGULAR_EXPRESSION "--taught-file needs a path"
     FAIL_REGULAR_EXPRESSION "\"frames\"" TIMEOUT 60)
+  # An empty key script can only end unsaved: it is a usage error, like the empty path above
+  add_test(NAME taught.usage_empty_keys
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/empty_keys.json"
+            --teach-keys "")
+  set_tests_properties(taught.usage_empty_keys PROPERTIES
+    FIXTURES_REQUIRED "taught_logs;taught_clean"
+    PASS_REGULAR_EXPRESSION "--teach-keys needs at least one key"
+    FAIL_REGULAR_EXPRESSION "\"frames\"" TIMEOUT 60)
   tc_add_exit_test(taught.usage_file_needs_teach
     COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
             --taught-file "${TC_TAUGHT_DIR}/store_other/x.json"
     EXIT 1 MATCH "need --teach" FIXTURES_REQUIRED taught_clean)
-  tc_add_exit_test(taught.usage_teach_needs_headless
+  # Scripted keys run the window's logic and must never open a window: without --headless they are
+  # refused before anything is opened (a test that did open one would hang here)
+  tc_add_exit_test(taught.usage_keys_need_headless
     COMMAND ${_track} --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
-    EXIT 1 MATCH "--teach needs --headless" FIXTURES_REQUIRED taught_clean)
+            --teach-keys 2:T
+    EXIT 1 MATCH "--teach-keys needs --headless" FORBID "verdict" FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.usage_keys_need_teach
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach-keys 2:T
+    EXIT 1 MATCH "need --teach" FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.usage_keys_bad_script
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+            --teach-keys 2:T,1:T
+    EXIT 1 MATCH "--teach-keys: .*goes back in time" FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.usage_keys_unknown_key
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+            --teach-keys 2:Z
+    EXIT 1 MATCH "--teach-keys: .*not T, Backspace, Enter or Esc"
+    FIXTURES_REQUIRED taught_clean)
+
+  # Teaching in the window (no --headless) has every refusal of the headless mode, and they all
+  # come before anything is opened: these run with no display. (The window itself has not been
+  # tried by any test: it needs a display and a person, see the README.)
+  tc_add_exit_test(taught.window_refuses_controller
+    COMMAND ${_track} --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/teach_with_controller.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_controller.json"
+    EXIT 1 MATCH "cannot run with a controller" ABSENT "${TC_TAUGHT_DIR}/store_other/window_controller.json"
+    FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.window_refuses_without_owner
+    COMMAND ${_track} --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/teach_no_owner.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_no_owner.json"
+    EXIT 1 MATCH "needs an owner source" ABSENT "${TC_TAUGHT_DIR}/store_other/window_no_owner.json"
+    FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.window_refuses_without_keypoints
+    COMMAND ${_track} --config "${CMAKE_CURRENT_SOURCE_DIR}/configs/teach_no_keypoints.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_no_keypoints.json"
+    EXIT 1 MATCH "needs a source of keypoints"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_no_keypoints.json"
+    FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.window_refuses_reserved_name
+    COMMAND ${_track} --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach recall
+            --taught-file "${TC_TAUGHT_DIR}/store_other/window_reserved.json"
+    EXIT 1 MATCH "built-in gesture" ABSENT "${TC_TAUGHT_DIR}/store_other/window_reserved.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.window_refuses_unwritable_target
+    COMMAND ${_track} --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+            --taught-file "${TC_TAUGHT_DIR}/teach_wing_up_left.yml/taught.json"
+    EXIT 1 MATCH "cannot be written" FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.window_refuses_scoring
+    COMMAND ${_track} --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+            --eval-gestures "${TC_SCORE_TRUTH}"
+    EXIT 1 MATCH "--teach cannot be combined with" FIXTURES_REQUIRED taught_clean)
+  tc_add_exit_test(taught.window_refuses_replay_events
+    COMMAND ${_track} --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
+            --replay-events
+    EXIT 1 MATCH "--teach cannot be combined with" FIXTURES_REQUIRED taught_clean)
   tc_add_exit_test(taught.usage_demos_range
     COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml" --teach wing_up_left
             --teach-demos 2
@@ -601,10 +673,138 @@ if(TIERCEL_BUILD_APPS)
     EXIT 3 MATCH "gate failed: false_taught = 0, required >= 1"
     FIXTURES_REQUIRED "taught_logs;taught_file_3")
 
+  # ── Teaching with keys, without a window (B9.7) ──
+  # The keys of a person at the window written down (--teach-keys, a test aid: it never opens a
+  # window). The log holds the pose in the captures of the fixed schedule, which start 5 + 7k s
+  # after the first frame; a T pressed at 2 + 7k s starts a capture at the same time, so the keys
+  # below make the same demonstrations as the headless runs above, and the Catch test checks that
+  # the file they write is the same.
+  tc_add_exit_test(taught.window_scripted_teaches
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_WINDOW_FILE}"
+            --teach-keys 2:T,9:T,16:T,23:T,30:T,36:Enter --report "${TC_WINDOW_REPORT}"
+    EXIT 0 MATCH "verdict[^a-z]+ok" FORBID "refused"
+    FIXTURES_REQUIRED "taught_logs;taught_clean" FIXTURES_SETUP taught_window)
+  # A T pressed while a demonstration runs does nothing, Backspace in the countdown stops that
+  # demonstration and touches no other, and three demonstrations are enough when three are asked for
+  tc_add_exit_test(taught.window_scripted_keys
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --teach-demos 3 --taught-file "${TC_WINDOW_KEYS_FILE}"
+            --teach-keys 2:T,3:T,9:T,10:Backspace,16:T,23:T,30:Enter --report "${TC_WINDOW_KEYS_REPORT}"
+    EXIT 0 MATCH "already running" FORBID "refused"
+    FIXTURES_REQUIRED "taught_logs;taught_clean" FIXTURES_SETUP taught_window_keys)
+  # Backspace while a demonstration is being held stops it. It is still in the report, flagged
+  # discarded, with the frames it had, and it counts for nothing: the next three make the gesture
+  tc_add_exit_test(taught.window_scripted_discard
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --teach-demos 3 --taught-file "${TC_WINDOW_DISCARD_FILE}"
+            --teach-keys 2:T,6:Backspace,9:T,16:T,23:T,30:Enter --report "${TC_WINDOW_DISCARD_REPORT}"
+    EXIT 0 MATCH "verdict[^a-z]+ok" FORBID "refused"
+    FIXTURES_REQUIRED "taught_logs;taught_clean" FIXTURES_SETUP taught_window_discard)
+  # Enter before every demonstration is kept is refused with its reason, and nothing is written
+  tc_add_exit_test(taught.window_enter_too_early
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_early.json"
+            --teach-keys 2:T,9:Enter
+    EXIT 3 MATCH "Enter saves only when all 5 demonstrations are kept" FORBID "saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_early.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # ... and so is Enter when every demonstration is kept but the verdict is refused (y_pose
+  # overlaps recall)
+  tc_add_exit_test(taught.window_enter_refused_verdict
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_y_pose.yml"
+            --teach y_pose --taught-file "${TC_TAUGHT_DIR}/store_other/window_y.json"
+            --teach-keys 2:T,9:T,16:T,23:T,30:T,36:Enter
+    EXIT 3 MATCH "The gesture is refused" FORBID "saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_y.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # Esc writes nothing, whatever the state: nothing started, in the countdown, in the capture, and
+  # with every demonstration kept and the verdict ok
+  tc_add_exit_test(taught.window_esc_idle
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_esc_1.json"
+            --teach-keys 1:Esc
+    EXIT 3 MATCH "quit with Esc" FORBID "saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_esc_1.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.window_esc_in_countdown
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_esc_2.json"
+            --teach-keys 2:T,3:Esc
+    EXIT 3 MATCH "quit with Esc" FORBID "saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_esc_2.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.window_esc_in_capture
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_esc_3.json"
+            --teach-keys 2:T,6:Esc
+    EXIT 3 MATCH "quit with Esc" FORBID "saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_esc_3.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  tc_add_exit_test(taught.window_esc_when_ready_to_save
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_esc_4.json"
+            --teach-keys 2:T,9:T,16:T,23:T,30:T,36:Esc
+    EXIT 3 MATCH "accepted but not saved" FORBID "saved[^a-z]+true|was refused"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_esc_4.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # Quitting is not a refusal: the run says it was quit before saving, whatever the verdict was
+  # (the semicolon of the message cannot be in a pattern, see tc_add_exit_test)
+  tc_add_exit_test(taught.window_esc_is_a_quit_not_a_refusal
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_esc_5.json"
+            --teach-keys 2:T,6:Esc
+    EXIT 3 MATCH "was quit before saving" FORBID "was refused|saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_esc_5.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # ... and the frames running out before Enter is an end, not a refusal either
+  tc_add_exit_test(taught.window_source_ends_before_enter
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_end.json"
+            --teach-keys 2:T
+    EXIT 3 MATCH "ended before saving" FORBID "was refused|saved[^a-z]+true"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_end.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # The report of a run that was quit with every demonstration kept: its note says so (the Catch
+  # test in test_taught_headless.cpp reads it)
+  tc_add_exit_test(taught.window_esc_report
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_esc_6.json"
+            --teach-keys 2:T,9:T,16:T,23:T,30:T,36:Esc --report "${TC_WINDOW_ESC_REPORT}"
+    EXIT 3 ABSENT "${TC_TAUGHT_DIR}/store_other/window_esc_6.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean" FIXTURES_SETUP taught_window_esc)
+  # Keys that are never reached (the log is 40 s long) are said, and nothing is written
+  tc_add_exit_test(taught.window_keys_never_reached
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --taught-file "${TC_TAUGHT_DIR}/store_other/window_late.json"
+            --teach-keys 2:T,200:Enter
+    EXIT 3 MATCH "1 of 2 scripted keys were never pressed"
+    ABSENT "${TC_TAUGHT_DIR}/store_other/window_late.json"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+  # Teaching with the fixed schedule also reports what it measured
+  tc_add_exit_test(taught.teach_report_has_measurements
+    COMMAND ${_track} --headless --config "${TC_TAUGHT_DIR}/teach_wing_up_left.yml"
+            --teach wing_up_left --teach-demos 3 --taught-file "${TC_TAUGHT_DIR}/store_other/measured.json"
+    EXIT 0 MATCH "frames_usable.*frames_expected.*raw_tolerance" FORBID "refused"
+    FIXTURES_REQUIRED "taught_logs;taught_clean")
+
   target_compile_definitions(test_taught_headless PRIVATE
     TC_TAUGHT_FILE="${TC_TAUGHT_FILE}"
     TC_TEACH_LOG_WING="${TC_TAUGHT_DIR}/teach_wing_up_left.jsonl"
     TC_TEACH_LOG_CROSS="${TC_TAUGHT_DIR}/teach_fore_cross.jsonl"
-    TC_SCORE_REPORT="${TC_SCORE_REPORT}")
-  catch_discover_tests(test_taught_headless PROPERTIES FIXTURES_REQUIRED taught_scored)
+    TC_SCORE_REPORT="${TC_SCORE_REPORT}"
+    TC_WINDOW_FILE="${TC_WINDOW_FILE}"
+    TC_WINDOW_REPORT="${TC_WINDOW_REPORT}"
+    TC_WINDOW_KEYS_FILE="${TC_WINDOW_KEYS_FILE}"
+    TC_WINDOW_KEYS_REPORT="${TC_WINDOW_KEYS_REPORT}"
+    TC_WINDOW_ESC_REPORT="${TC_WINDOW_ESC_REPORT}"
+    TC_WINDOW_DISCARD_FILE="${TC_WINDOW_DISCARD_FILE}"
+    TC_WINDOW_DISCARD_REPORT="${TC_WINDOW_DISCARD_REPORT}")
+  # catch_discover_tests cannot take a list of fixtures (it splits the list), so one fixture stands
+  # for all the runs whose files the Catch tests read
+  add_test(NAME taught.files_ready COMMAND "${CMAKE_COMMAND}" -E true)
+  set_tests_properties(taught.files_ready PROPERTIES
+    FIXTURES_REQUIRED "taught_scored;taught_window;taught_window_keys;taught_window_esc;taught_window_discard"
+    FIXTURES_SETUP taught_files)
+  catch_discover_tests(test_taught_headless PROPERTIES FIXTURES_REQUIRED taught_files)
 endif()
