@@ -963,6 +963,8 @@ TEST_CASE("The teach report says the verdict, what was kept and why a gesture wa
     report.refusals.push_back("broken \xC3 text");
     std::string text;
     REQUIRE_NOTHROW(text = tt::teach_report_json(summary, report));
-    CHECK_NOTHROW((void)nlohmann::json::parse(text));
+    nlohmann::json parsed;
+    CHECK_NOTHROW(parsed = nlohmann::json::parse(text));
+    CHECK(parsed.is_object());
   }
 }
